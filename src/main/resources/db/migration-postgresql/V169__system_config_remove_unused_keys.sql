@@ -1,0 +1,1 @@
+DELETE FROM system_config WHERE name IN ('username', 'password', 'avatar', 'allowPathLinkAnonAccess', 'enableHoverMenu', 'loginImgVerify', 'loginVerifyMode', 'showLinkBtn', 'webdavUsername', 'webdavPassword');

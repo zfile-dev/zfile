@@ -16,25 +16,25 @@ import java.util.List;
 public interface ReadmeConfigMapper extends BaseMapper<ReadmeConfig> {
 
 
-	/**
-	 * 根据存储源 ID 查询文档配置
-	 *
-	 * @param   storageId
-	 *          存储源ID
-	 *
-	 * @return  存储源文档配置列表
-	 */
-	List<ReadmeConfig> findByStorageId(@Param("storageId") Integer storageId);
+    /**
+     * 根据存储源 ID 查询文档配置
+     *
+     * @param   storageId
+     *          存储源ID
+     *
+     * @return  存储源文档配置列表
+     */
+    List<ReadmeConfig> findByStorageId(@Param("storageId") Integer storageId);
 
 
-	/**
-	 * 根据存储源 ID 删除文档配置
-	 *
-	 * @param   storageId
-	 *          存储源ID
-	 *
-	 * @return  删除记录数
-	 */
-	int deleteByStorageId(@Param("storageId") Integer storageId);
+    /**
+     * 根据存储源 ID 删除文档配置
+     *
+     * @param   storageId
+     *          存储源ID
+     *
+     * @return  删除记录数
+     */
+    int deleteByStorageId(@Param("storageId") Integer storageId);
 
 }

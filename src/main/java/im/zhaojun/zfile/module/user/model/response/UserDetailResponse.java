@@ -1,6 +1,7 @@
 package im.zhaojun.zfile.module.user.model.response;
 
 import im.zhaojun.zfile.module.user.model.dto.UserStorageSourceDetailDTO;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Data;
 
@@ -18,6 +19,12 @@ public class UserDetailResponse {
 
     private String nickname;
 
+    private String email;
+
+    private Boolean emailVerified;
+
+    private String pendingEmail;
+
     private Set<String> defaultPermissions;
 
     private List<UserStorageSourceDetailDTO> userStorageSourceList;
@@ -25,5 +32,14 @@ public class UserDetailResponse {
     private Boolean enable;
 
     private Date createTime;
+
+    private Boolean twoFaEnabled;
+
+    private Integer passkeyCount;
+
+    private Integer ssoBindingCount;
+
+    @Schema(title = "管理员登录后跳转地址", example = "/admin/storage")
+    private String adminLoginRedirect;
 
 }

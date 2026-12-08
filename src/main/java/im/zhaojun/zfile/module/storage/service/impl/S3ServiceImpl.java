@@ -1,8 +1,8 @@
 package im.zhaojun.zfile.module.storage.service.impl;
 
+import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.StringUtils;
-import im.zhaojun.zfile.core.util.UrlUtils;
 import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
 import im.zhaojun.zfile.module.storage.model.param.S3Param;
 import im.zhaojun.zfile.module.storage.service.base.AbstractS3BaseFileService;
@@ -10,14 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.stereotype.Service;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
-import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.S3Configuration;
-import software.amazon.awssdk.services.s3.presigner.S3Presigner;
-
-import java.net.URI;
 
 /**
  * @author zhaojun
@@ -29,56 +22,31 @@ public class S3ServiceImpl extends AbstractS3BaseFileService<S3Param> {
 
     @Override
     public void init() {
-        String endPoint = param.getEndPoint();
-        String endPointScheme = param.getEndPointScheme();
-        // 如果 endPoint 不包含协议部分, 且配置了 endPointScheme, 则手动拼接协议部分.
-        if (!UrlUtils.hasScheme(endPoint) && StringUtils.isNotBlank(endPointScheme)) {
-            endPoint = endPointScheme + "://" + endPoint;
-        }
-
         boolean isPathStyle = "path-style".equals(param.getPathStyle());
-        String domain = param.getDomain();
-        if (StringUtils.isNotBlank(domain) && !isPathStyle) {
-            throw new BizException("当使用域名访问时, 域名风格只能使用路径模式, 请修改存储配置中的域名风格选项.");
+        if (StringUtils.isNotBlank(param.getDomain()) && !isPathStyle) {
+            throw new BizException(ErrorCode.BIZ_S3_DOMAIN_STYLE_ERROR);
         }
 
-        String region = param.getRegion();
-        if (StringUtils.isEmpty(param.getRegion()) && StringUtils.isNotEmpty(endPoint)) {
-            region = endPoint.split("\\.")[1];
-        }
-
-        Region oss = Region.of(region);
-        URI endpointOverride = URI.create(endPoint);
-        StaticCredentialsProvider credentialsProvider = StaticCredentialsProvider.create(AwsBasicCredentials.create(param.getAccessKey(), param.getSecretKey()));
-
-        super.s3ClientNew = S3Client.builder()
-                .overrideConfiguration(getClientConfiguration())
-                .serviceConfiguration(getS3Configuration())
-                .forcePathStyle(isPathStyle)
-                .region(oss)
-                .endpointOverride(endpointOverride)
-                .credentialsProvider(credentialsProvider)
-                .build();
-
-        super.s3PresignerDownload = S3Presigner.builder()
-                .serviceConfiguration(S3Configuration.builder()
-                        .pathStyleAccessEnabled(isPathStyle)
-                        .build())
-                .region(oss)
-                .endpointOverride(StringUtils.isBlank(domain) ? endpointOverride : URI.create(domain))
-                .credentialsProvider(credentialsProvider)
-                .build();
-
-        super.s3Presigner = S3Presigner.builder()
-                .serviceConfiguration(S3Configuration.builder()
-                        .pathStyleAccessEnabled(isPathStyle)
-                        .build())
-                .region(oss)
-                .endpointOverride(endpointOverride)
-                .credentialsProvider(credentialsProvider)
-                .build();
+        Region region = Region.of(resolveRegion());
+        initS3Clients(region, isPathStyle);
+        initDomainDownloadPresigner(region, isPathStyle);
 
         setUploadCors();
+    }
+
+    private String resolveRegion() {
+        String endPoint = resolveEndpointWithScheme();
+        String region = param.getRegion();
+        if (StringUtils.isEmpty(region) && StringUtils.isNotEmpty(endPoint)) {
+            region = deriveRegionFromEndpoint(endPoint);
+            if (region == null) {
+                region = "us-east-1";
+                log.warn("无法从 endPoint '{}' 中解析 region，使用默认值: {}", endPoint, region);
+            } else {
+                log.info("未配置 region，按 endPoint '{}' 推导为: {}", endPoint, region);
+            }
+        }
+        return region;
     }
 
     @Override

@@ -2,7 +2,6 @@ package im.zhaojun.zfile.core.config;
 
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
@@ -11,33 +10,40 @@ import org.springframework.stereotype.Component;
  * @author zhaojun
  */
 @Data
-@EnableConfigurationProperties
 @Component
 @ConfigurationProperties(prefix = "zfile")
 public class ZFileProperties {
 
-	private boolean debug;
+    private boolean isDemoSite;
 
-	private String version;
+    private OAuth2Properties onedrive = new OAuth2Properties();
 
-	private boolean isDemoSite;
+    private OAuth2Properties onedriveChina = new OAuth2Properties();
 
-	private OAuth2Properties onedrive = new OAuth2Properties();
-	private OAuth2Properties onedriveChina = new OAuth2Properties();
-	private OAuth2Properties gd = new OAuth2Properties();
-	private Open115Properties open115 = new Open115Properties();
+    private OAuth2Properties gd = new OAuth2Properties();
 
-	@Data
-	public static class OAuth2Properties {
-		private String clientId;
-		private String clientSecret;
-		private String redirectUri;
-		private String scope;
-	}
+    private Open115Properties open115 = new Open115Properties();
 
-	@Data
-	public static class Open115Properties {
-		private String appId;
-	}
+    private OAuth2Properties baiduNetdisk = new OAuth2Properties();
+
+    @Data
+    public static class OAuth2Properties {
+
+        private String clientId;
+
+        private String clientSecret;
+
+        private String redirectUri;
+
+        private String scope;
+
+    }
+
+    @Data
+    public static class Open115Properties {
+
+        private String appId;
+
+    }
 
 }

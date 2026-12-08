@@ -7,8 +7,6 @@ import lombok.Data;
 import jakarta.validation.constraints.NotBlank;
 
 /**
- * 获取分享文件列表请求
- *
  * @author zhaojun
  */
 @Data
@@ -35,17 +33,13 @@ public class ShareFileListRequest {
     private String orderDirection;
 
     public void handleDefaultValue() {
-        if (StringUtils.isEmpty(path)) {
-            path = "/";
-        }
         if (StringUtils.isEmpty(orderBy)) {
             orderBy = "name";
         }
         if (StringUtils.isEmpty(orderDirection)) {
             orderDirection = "asc";
         }
-
-        // 自动补全路径, 如 a 补全为 /a/
         path = StringUtils.concat(path);
     }
+
 }

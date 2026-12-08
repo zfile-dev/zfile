@@ -9,7 +9,7 @@ import org.mapstruct.ReportingPolicy;
 import org.springframework.stereotype.Component;
 
 /**
- * 直链实体类器
+ * 短链实体转换器
  *
  * @author zhaojun
  */
@@ -17,9 +17,10 @@ import org.springframework.stereotype.Component;
 @Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE)
 public interface ShortLinkConvert {
 
-	@Mapping(source = "shortLink.id", target = "id")
-	@Mapping(source = "storageSource.name", target = "storageName")
-	@Mapping(source = "storageSource.type", target = "storageType")
-	ShortLinkResult entityToResultList(ShortLink shortLink, StorageSource storageSource);
+    @Mapping(source = "shortLink.id", target = "id")
+    @Mapping(source = "storageSource.name", target = "storageName")
+    @Mapping(source = "storageSource.type", target = "storageType")
+    @Mapping(source = "storageSource.key", target = "storageKey")
+    ShortLinkResult entityToResultList(ShortLink shortLink, StorageSource storageSource);
 
 }

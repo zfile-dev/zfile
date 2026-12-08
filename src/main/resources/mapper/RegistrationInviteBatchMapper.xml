@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="im.zhaojun.zfile.module.registration.mapper.RegistrationInviteBatchMapper">
+    <select id="selectManagementList"
+            resultType="im.zhaojun.zfile.module.registration.model.result.RegistrationInviteBatchResult">
+        select b.id,
+               b.name,
+               b.remark,
+               b.max_uses_per_code,
+               b.expires_at,
+               b.enabled,
+               b.created_by,
+               b.create_time,
+               b.update_time,
+               count(c.id) as code_count,
+               coalesce(sum(c.used_count), 0) as used_count,
+               count(c.id) * b.max_uses_per_code as max_use_count,
+               case
+                   when count(c.id) > 0
+                       and coalesce(sum(c.used_count), 0) >= count(c.id) * b.max_uses_per_code then 1
+                   else 0
+               end as exhausted
+        from registration_invite_batch b
+                 left join registration_invite_code c on c.batch_id = b.id
+        group by b.id, b.name, b.remark, b.max_uses_per_code, b.expires_at, b.enabled,
+                 b.created_by, b.create_time, b.update_time
+        order by b.id desc
+    </select>
+</mapper>

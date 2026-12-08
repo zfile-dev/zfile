@@ -2,7 +2,7 @@ package im.zhaojun.zfile.module.sso.controller;
 
 import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.module.sso.model.response.SsoLoginItemResponse;
-import im.zhaojun.zfile.module.sso.service.SsoService;
+import im.zhaojun.zfile.module.sso.service.SsoQueryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -25,12 +25,17 @@ import java.util.List;
 @RequiredArgsConstructor
 public class SsoAPIController {
 
-    private final SsoService ssoService;
+    private final SsoQueryService ssoQueryService;
 
+    /**
+     * 查询登录页可用的 SSO 服务商。
+     *
+     * @return  SSO 服务商最小展示列表
+     */
     @GetMapping("/list")
     @Operation(summary = "登录页面 SSO 服务商列表")
     public AjaxJson<List<SsoLoginItemResponse>> list() {
-        return AjaxJson.getSuccessData(ssoService.listAllLoginItems());
+        return AjaxJson.getSuccessData(ssoQueryService.listAllLoginItems());
     }
 
 }

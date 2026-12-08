@@ -2,13 +2,10 @@ package im.zhaojun.zfile.core.exception.biz;
 
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
-import im.zhaojun.zfile.core.exception.GlobalExceptionHandler;
 import lombok.Getter;
 
 /**
- * 访问了禁止访问的存储源文件/目录时抛出此异常.
- * <p/>
- * 需要全局异常处理器捕获此异常, 并记录日志. {@link GlobalExceptionHandler#storageSourceFileForbiddenAccessBizException(StorageSourceFileForbiddenAccessBizException)}
+ * 访问受限制的存储源文件或目录时的异常。
  *
  * @author zhaojun
  */
@@ -24,4 +21,11 @@ public class StorageSourceFileForbiddenAccessBizException extends BizException {
         this.storageId = storageId;
         this.path = path;
     }
+
+    public StorageSourceFileForbiddenAccessBizException(Integer storageId, String path, String message, Throwable cause) {
+        super(ErrorCode.BIZ_STORAGE_SOURCE_FILE_FORBIDDEN, message, cause);
+        this.storageId = storageId;
+        this.path = path;
+    }
+
 }

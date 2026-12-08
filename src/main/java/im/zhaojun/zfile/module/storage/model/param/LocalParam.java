@@ -1,6 +1,7 @@
 package im.zhaojun.zfile.module.storage.model.param;
 
 import im.zhaojun.zfile.module.storage.annotation.StorageParamItem;
+import im.zhaojun.zfile.module.storage.enums.StorageParamItemAnnoEnum;
 import im.zhaojun.zfile.module.storage.model.enums.StorageParamTypeEnum;
 import lombok.Getter;
 
@@ -12,8 +13,17 @@ import lombok.Getter;
 @Getter
 public class LocalParam extends ProxyTransferParam {
 
-	@StorageParamItem(name = "文件路径", order = 1, description = "只支持绝对路径<br>Docker 方式部署的话需提前映射宿主机路径！ " +
-			"(<a class='link' target='_blank' href='https://docs.docker.com/engine/reference/run/#volume-shared-filesystems'>配置文档</a>)")
-	private String filePath;
+    @StorageParamItem(group = StorageParamItem.GROUP_PROXY,
+            subGroup = StorageParamItem.SUB_GROUP_DOWNLOAD_SETTINGS,
+            onlyOverwrite = { StorageParamItemAnnoEnum.GROUP, StorageParamItemAnnoEnum.SUB_GROUP })
+    private String domain;
+
+    @StorageParamItem(name = "文件路径", group = StorageParamItem.GROUP_PATH, order = 1, description = "只支持绝对路径")
+    private String filePath;
+
+    @StorageParamItem(name = "允许多线程下载", group = StorageParamItem.GROUP_PROXY,
+            subGroup = StorageParamItem.SUB_GROUP_DOWNLOAD_SETTINGS,
+            order = 11, condition = "domain==", type = StorageParamTypeEnum.SWITCH, defaultValue = "true", description = "如禁止多线程下载, 同样也会禁止断点续传(因为这两者原理一样)")
+    private boolean enableRange;
 
 }

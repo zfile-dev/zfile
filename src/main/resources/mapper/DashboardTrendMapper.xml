@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="im.zhaojun.zfile.module.dashboard.mapper.DashboardTrendMapper">
+
+    <!-- 每天新增用户数（按天分组） - MySQL/MariaDB -->
+    <select id="countDailyNewUser" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="mysql">
+        select
+            date_format(create_time, '%Y-%m-%d') as date,
+            count(1) as count
+        from `user`
+        where create_time &gt;= #{startTime}
+          and id not in
+          <foreach collection="virtualUserIds" item="virtualUserId" open="(" separator="," close=")">
+              #{virtualUserId}
+          </foreach>
+        group by date_format(create_time, '%Y-%m-%d')
+        order by date asc
+    </select>
+
+    <!-- 每天新增用户数（按天分组） - SQLite。create_time 存储为毫秒整数 -->
+    <select id="countDailyNewUser" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="sqlite">
+        select
+            strftime('%Y-%m-%d', create_time / 1000, 'unixepoch', 'localtime') as date,
+            count(1) as count
+        from `user`
+        where create_time &gt;= (strftime('%s', #{startTime}) * 1000)
+          and id not in
+          <foreach collection="virtualUserIds" item="virtualUserId" open="(" separator="," close=")">
+              #{virtualUserId}
+          </foreach>
+        group by strftime('%Y-%m-%d', create_time / 1000, 'unixepoch', 'localtime')
+        order by date asc
+    </select>
+
+    <!-- 每天新增用户数（按天分组） - PostgreSQL -->
+    <select id="countDailyNewUser" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="postgresql">
+        select
+            to_char(create_time, 'YYYY-MM-DD') as date,
+            count(1) as count
+        from "user"
+        where create_time &gt;= cast(#{startTime} as timestamp)
+          and id not in
+          <foreach collection="virtualUserIds" item="virtualUserId" open="(" separator="," close=")">
+              #{virtualUserId}
+          </foreach>
+        group by to_char(create_time, 'YYYY-MM-DD')
+        order by date asc
+    </select>
+
+    <!-- 每天新增分享数（按天分组） - MySQL/MariaDB -->
+    <select id="countDailyNewShare" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="mysql">
+        select
+            date_format(create_date, '%Y-%m-%d') as date,
+            count(1) as count
+        from share_link
+        where create_date &gt;= #{startTime}
+        group by date_format(create_date, '%Y-%m-%d')
+        order by date asc
+    </select>
+
+    <!-- 每天新增分享数（按天分组） - SQLite。create_date 存储为毫秒整数 -->
+    <select id="countDailyNewShare" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="sqlite">
+        select
+            strftime('%Y-%m-%d', create_date / 1000, 'unixepoch', 'localtime') as date,
+            count(1) as count
+        from share_link
+        where create_date &gt;= (strftime('%s', #{startTime}) * 1000)
+        group by strftime('%Y-%m-%d', create_date / 1000, 'unixepoch', 'localtime')
+        order by date asc
+    </select>
+
+    <!-- 每天新增分享数（按天分组） - PostgreSQL -->
+    <select id="countDailyNewShare" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="postgresql">
+        select
+            to_char(create_date, 'YYYY-MM-DD') as date,
+            count(1) as count
+        from share_link
+        where create_date &gt;= cast(#{startTime} as timestamp)
+        group by to_char(create_date, 'YYYY-MM-DD')
+        order by date asc
+    </select>
+
+    <!-- 每天新增短链数（按天分组） - MySQL/MariaDB -->
+    <select id="countDailyNewShortLink" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="mysql">
+        select
+            date_format(create_date, '%Y-%m-%d') as date,
+            count(1) as count
+        from short_link
+        where create_date &gt;= #{startTime}
+        group by date_format(create_date, '%Y-%m-%d')
+        order by date asc
+    </select>
+
+    <!-- 每天新增短链数（按天分组） - SQLite。create_date 存储为毫秒整数 -->
+    <select id="countDailyNewShortLink" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="sqlite">
+        select
+            strftime('%Y-%m-%d', create_date / 1000, 'unixepoch', 'localtime') as date,
+            count(1) as count
+        from short_link
+        where create_date &gt;= (strftime('%s', #{startTime}) * 1000)
+        group by strftime('%Y-%m-%d', create_date / 1000, 'unixepoch', 'localtime')
+        order by date asc
+    </select>
+
+    <!-- 每天新增短链数（按天分组） - PostgreSQL -->
+    <select id="countDailyNewShortLink" resultType="im.zhaojun.zfile.module.dashboard.model.result.DashboardTrendItem" databaseId="postgresql">
+        select
+            to_char(create_date, 'YYYY-MM-DD') as date,
+            count(1) as count
+        from short_link
+        where create_date &gt;= cast(#{startTime} as timestamp)
+        group by to_char(create_date, 'YYYY-MM-DD')
+        order by date asc
+    </select>
+
+</mapper>

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="im.zhaojun.zfile.module.user.mapper.AccountEmailCodeMapper">
+    <select id="find" resultType="im.zhaojun.zfile.module.user.model.entity.AccountEmailCode">
+        select * from account_email_code where purpose = #{purpose} and user_id = #{userId}
+    </select>
+
+    <insert id="upsertPending" databaseId="mysql">
+        insert into account_email_code
+            (purpose, user_id, email, request_token, code_hash, code_salt, status, expires_at,
+             attempt_count, request_ip, last_send_at, consumed_at)
+        values
+            (#{purpose}, #{userId}, #{email}, #{requestToken}, #{codeHash}, #{codeSalt}, 'PENDING',
+             #{expiresAt}, 0, #{requestIp}, #{lastSendAt}, null)
+        on duplicate key update
+            email = values(email), request_token = values(request_token), code_hash = values(code_hash),
+            code_salt = values(code_salt), status = 'PENDING', expires_at = values(expires_at),
+            attempt_count = 0, request_ip = values(request_ip), last_send_at = values(last_send_at), consumed_at = null
+    </insert>
+
+    <insert id="upsertPending">
+        insert into account_email_code
+            (purpose, user_id, email, request_token, code_hash, code_salt, status, expires_at,
+             attempt_count, request_ip, last_send_at, consumed_at)
+        values
+            (#{purpose}, #{userId}, #{email}, #{requestToken}, #{codeHash}, #{codeSalt}, 'PENDING',
+             #{expiresAt}, 0, #{requestIp}, #{lastSendAt}, null)
+        on conflict(purpose, user_id) do update set
+            email = excluded.email, request_token = excluded.request_token, code_hash = excluded.code_hash,
+            code_salt = excluded.code_salt, status = 'PENDING', expires_at = excluded.expires_at,
+            attempt_count = 0, request_ip = excluded.request_ip, last_send_at = excluded.last_send_at, consumed_at = null
+    </insert>
+
+    <update id="activate">
+        update account_email_code set status = 'ACTIVE'
+        where purpose = #{purpose} and user_id = #{userId} and request_token = #{requestToken} and status = 'PENDING'
+    </update>
+
+    <update id="invalidate">
+        update account_email_code set status = 'INVALID'
+        where purpose = #{purpose} and user_id = #{userId} and request_token = #{requestToken}
+    </update>
+
+    <update id="incrementAttempt">
+        update account_email_code set attempt_count = attempt_count + 1,
+            status = case when attempt_count + 1 &gt;= #{maxAttempts} then 'INVALID' else status end
+        where id = #{id} and request_token = #{requestToken} and status = 'ACTIVE'
+    </update>
+
+    <update id="consume">
+        update account_email_code set status = 'CONSUMED', consumed_at = #{consumedAt}
+        where id = #{id} and request_token = #{requestToken} and status = 'ACTIVE'
+              and expires_at &gt; #{consumedAt}
+          and (purpose &lt;&gt; 'LOGIN' or exists (
+              select 1 from `user` u where u.id = account_email_code.user_id
+                and u.email = account_email_code.email and u.email_verified = true and u.enable = true
+          ))
+    </update>
+
+    <select id="countRecentByIp" resultType="int">
+        select count(1) from account_email_code
+        where request_ip = #{requestIp} and last_send_at &gt;= #{since}
+    </select>
+</mapper>

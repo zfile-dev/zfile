@@ -8,8 +8,6 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 分享文件信息响应
- *
  * @author zhaojun
  */
 @Data
@@ -22,14 +20,11 @@ public class ShareFileInfoResult {
     @Schema(title = "当前路径")
     private String currentPath;
 
-    @Schema(title = "父路径")
-    private String parentPath;
+    @Schema(title = "当前目录密码路径表达式")
+    private String passwordPattern;
 
     @Schema(title = "分享信息")
     private ShareLinkResult shareLinkInfo;
-
-    @Schema(title = "是否为根目录")
-    private Boolean isRoot;
 
     @Schema(title = "分享者在该存储源的权限映射")
     private Map<String, Boolean> permission;
@@ -37,18 +32,14 @@ public class ShareFileInfoResult {
     public ShareFileInfoResult() {
     }
 
-    public ShareFileInfoResult(List<FileItemResult> fileItemList, String currentPath, ShareLinkResult shareLinkInfo) {
+    public ShareFileInfoResult(List<FileItemResult> fileItemList,
+                               String currentPath,
+                               String passwordPattern,
+                               ShareLinkResult shareLinkInfo) {
         this.fileItemList = fileItemList;
         this.currentPath = currentPath;
+        this.passwordPattern = passwordPattern;
         this.shareLinkInfo = shareLinkInfo;
-        this.isRoot = "/".equals(currentPath);
-        if (!isRoot && currentPath != null) {
-            int lastSlashIndex = currentPath.lastIndexOf('/');
-            if (lastSlashIndex > 0) {
-                this.parentPath = currentPath.substring(0, lastSlashIndex);
-            } else {
-                this.parentPath = "/";
-            }
-        }
     }
+
 }

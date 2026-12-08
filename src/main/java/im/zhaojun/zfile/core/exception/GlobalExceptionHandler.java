@@ -2,39 +2,48 @@ package im.zhaojun.zfile.core.exception;
 
 import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.exception.NotRoleException;
-import im.zhaojun.zfile.core.controller.FrontIndexController;
 import im.zhaojun.zfile.core.exception.biz.*;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.exception.core.ErrorPageBizException;
 import im.zhaojun.zfile.core.exception.core.SystemException;
-import im.zhaojun.zfile.core.exception.status.*;
+import im.zhaojun.zfile.core.exception.status.ForbiddenAccessException;
+import im.zhaojun.zfile.core.exception.status.NotFoundAccessException;
 import im.zhaojun.zfile.core.exception.system.UploadFileFailSystemException;
-import im.zhaojun.zfile.core.exception.system.ZFileAuthorizationSystemException;
 import im.zhaojun.zfile.core.util.AjaxJson;
+import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.core.util.RequestHolder;
-import im.zhaojun.zfile.core.util.StringUtils;
-import im.zhaojun.zfile.module.config.service.SystemConfigService;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.catalina.connector.ClientAbortException;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.http.ResponseEntity;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.InvalidMediaTypeException;
+import org.springframework.http.MediaType;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
-import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.sqlite.SQLiteException;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * 全局异常处理
@@ -46,35 +55,15 @@ import java.util.Optional;
 @Order(1)
 public class GlobalExceptionHandler {
 
-    private static final ThreadLocal<String> exceptionMessage = new ThreadLocal<>();
-
-    @Resource
-    private SystemConfigService systemConfigService;
-
-    @Resource
-    private FrontIndexController frontIndexController;
-
-
     private static final int MAX_FIND_CAUSE_EXCEPTION_DEPTH = 10;
 
+    @Resource
+    private ErrorPageUrlProvider errorPageUrlProvider;
+
+    @Resource
+    private SpaFallbackRenderer spaFallbackRenderer;
+
     // ---------------------- status exception start ----------------------
-
-    @ExceptionHandler(value = UnauthorizedAccessException.class)
-    @ResponseBody
-    @ResponseStatus(HttpStatus.UNAUTHORIZED)
-    public AjaxJson<?> unauthorizedAccessException() {
-        if (RequestHolder.isAxiosRequest()) {
-            return AjaxJson.getUnauthorizedResult();
-        }
-        try {
-            String unauthorizedUrl = systemConfigService.getUnauthorizedUrl();
-            RequestHolder.getResponse().sendRedirect(unauthorizedUrl);
-        } catch (IOException ex) {
-            return AjaxJson.getUnauthorizedResult();
-        }
-
-        return null;
-    }
 
     @ExceptionHandler(value = {
             NotRoleException.class
@@ -82,186 +71,122 @@ public class GlobalExceptionHandler {
     @ResponseBody
     @ResponseStatus(HttpStatus.FORBIDDEN)
     public AjaxJson<?> forbiddenAccessException() {
-        if (RequestHolder.isAxiosRequest()) {
-            return AjaxJson.getForbiddenResult();
-        }
-        try {
-            String forbiddenUrl = systemConfigService.getForbiddenUrl();
-            RequestHolder.getResponse().sendRedirect(forbiddenUrl);
-        } catch (IOException ex) {
-            return AjaxJson.getForbiddenResult();
-        }
-
-        return null;
+        return jsonOrRedirect(AjaxJson::getForbiddenResult, () -> errorPageUrlProvider.getForbiddenUrl());
     }
 
     @ExceptionHandler(value = ForbiddenAccessException.class)
     @ResponseBody
-    @ResponseStatus(HttpStatus.FORBIDDEN)
-    public AjaxJson<?> forbiddenAccessException(ForbiddenAccessException e) {
-        if (RequestHolder.isAxiosRequest()) {
-            return AjaxJson.getError(e.getCode(), e.getMessage());
-        }
-        try {
-            String forbiddenUrl = systemConfigService.getForbiddenUrl(e.getCode(), e.getMessage());
-            RequestHolder.getResponse().sendRedirect(forbiddenUrl);
-        } catch (IOException ex) {
-            return AjaxJson.getError(e.getCode(), e.getMessage());
-        }
-
-        return null;
+    public AjaxJson<?> forbiddenAccessException(ForbiddenAccessException e, HttpServletResponse response) {
+        response.setStatus(e.getHttpStatus());
+        return jsonOrRedirect(() -> AjaxJson.getError(e.getCode(), e.getMessage()),
+                () -> errorPageUrlProvider.getForbiddenUrl(e.getCode(), e.getMessage()));
     }
 
     @ExceptionHandler(value = NotFoundAccessException.class)
     @ResponseBody
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    public AjaxJson<?> notFoundAccessException(NotFoundAccessException e) {
-        if (RequestHolder.isAxiosRequest()) {
-            return AjaxJson.getError(e.getCode(), e.getMessage());
-        }
-        try {
-            String notFoundUrl = systemConfigService.getNotFoundUrl(e.getCode(), e.getMessage());
-            RequestHolder.getResponse().sendRedirect(notFoundUrl);
-        } catch (IOException ex) {
-            return AjaxJson.getError(e.getCode(), e.getMessage());
-        }
-
-        return null;
+    public AjaxJson<?> notFoundAccessException(NotFoundAccessException e, HttpServletResponse response) {
+        response.setStatus(e.getHttpStatus());
+        return jsonOrRedirect(() -> AjaxJson.getError(e.getCode(), e.getMessage()),
+                () -> errorPageUrlProvider.getNotFoundUrl(e.getCode(), e.getMessage()));
     }
 
-
     /**
-     * 所有未找到的页面都跳转到首页, 用户解决 vue history 直接访问 404 的问题
-     * 同时, 读取 index.html 文件, 修改 title 和 favicon 后返回.
+     * 资源未找到时返回前端首页, 由 {@link SpaFallbackRenderer} 渲染.
      *
-     * @return  转发到 /index.html
+     * @return  前端首页 HTML
      */
     @ExceptionHandler(value = NoResourceFoundException.class)
     @ResponseBody
-    public String notFoundAccessException() {
-        return frontIndexController.redirect().getBody();
-    }
-
-    @ExceptionHandler(value = MethodNotAllowedAccessException.class)
-    @ResponseBody
-    @ResponseStatus(HttpStatus.METHOD_NOT_ALLOWED)
-    public AjaxJson<String> methodNotAllowedAccessException(MethodNotAllowedAccessException e) {
-        return new AjaxJson<>(e.getCode(), e.getMessage());
-    }
-
-    @ExceptionHandler(value = BadRequestAccessException.class)
-    @ResponseBody
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public AjaxJson<String> badRequestAccessException(BadRequestAccessException e) {
-        return new AjaxJson<>(e.getCode(), e.getMessage());
+    public ResponseEntity<String> notFoundAccessException() {
+        return spaFallbackRenderer.render();
     }
 
     // ---------------------- status exception end ----------------------
-
-
-
 
     // ---------------------- biz exception start ----------------------
 
     @ExceptionHandler(value = APIHttpRequestBizException.class)
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<String> apiHttpRequestBizException(APIHttpRequestBizException e) {
-        log.warn("请求第三方 API 异常, 请求地址: {}, 响应码: {}, 响应体: {}", e.getUrl(), e.getResponseCode(), e.getResponseBody());
-        return new AjaxJson<>(e.getCode(), e.getMessage());
+    public AjaxJson<String> apiHttpRequestBizException(APIHttpRequestBizException e, HttpServletResponse response) {
+        log.warn("请求第三方 API 异常, 请求地址: {}, 响应码: {}, 响应摘要: {}",
+                LogSanitizer.sanitize(e.getUrl()), e.getResponseCode(), LogSanitizer.summarize(e.getResponseBody()));
+        return bizException(e, response);
     }
 
     @ExceptionHandler(value = FilePathSecurityBizException.class)
     @ResponseBody
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public AjaxJson<String> filePathSecurityBizException(FilePathSecurityBizException e) {
+    public AjaxJson<String> filePathSecurityBizException(FilePathSecurityBizException e, HttpServletResponse response) {
         log.warn("获取文件路径存在安全风险, 文件路径: {}", e.getPath());
-        return new AjaxJson<>(e.getCode(), e.getMessage());
+        return bizException(e, response);
     }
 
     @ExceptionHandler(value = GetPreviewTextContentBizException.class)
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<String> getPreviewTextContentBizException(GetPreviewTextContentBizException e) {
-        log.warn("获取预览文件内容失败, 文件 url: {}", e.getUrl(), e);
+    public AjaxJson<String> getPreviewTextContentBizException(GetPreviewTextContentBizException e,
+                                                              HttpServletResponse response) {
+        log.warn("获取预览文件内容失败, 文件 url: {}", LogSanitizer.sanitize(e.getUrl()), e);
+        response.setStatus(e.getHttpStatus());
         return new AjaxJson<>(e.getCode(), "预览文件内容失败, 请联系管理员.");
     }
 
     @ExceptionHandler(value = InitializeStorageSourceBizException.class)
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<String> initializeStorageSourceBizException(InitializeStorageSourceBizException e) {
+    public AjaxJson<String> initializeStorageSourceBizException(InitializeStorageSourceBizException e,
+                                                                HttpServletResponse response) {
         log.error("存储源初始化失败, 存储源 ID: {}.", e.getStorageId(), e);
+        response.setStatus(e.getHttpStatus());
         return new AjaxJson<>(e.getCode(), "存储源初始化失败：" + e.getMessage());
     }
 
     @ExceptionHandler(value = StorageSourceFileForbiddenAccessBizException.class)
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<String> storageSourceFileForbiddenAccessBizException(StorageSourceFileForbiddenAccessBizException e) {
+    public AjaxJson<String> storageSourceFileForbiddenAccessBizException(StorageSourceFileForbiddenAccessBizException e,
+                                                                         HttpServletResponse response) {
         log.warn("尝试访问不被授权的文件/目录, 存储源 ID: {}: 目录: {}", e.getStorageId(), e.getPath());
-        return new AjaxJson<>(e.getCode(), e.getMessage());
+        return bizException(e, response);
     }
 
     @ExceptionHandler(value = StorageSourceIllegalOperationBizException.class)
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<String> storageSourceIllegalOperationBizException(StorageSourceIllegalOperationBizException e) {
+    public AjaxJson<String> storageSourceIllegalOperationBizException(StorageSourceIllegalOperationBizException e,
+                                                                      HttpServletResponse response) {
         log.warn("存储源非法或未授权的操作, 存储源 ID: {}, 操作类型: {}", e.getStorageId(), e.getAction());
-        return new AjaxJson<>(e.getCode(), e.getMessage());
+        return bizException(e, response);
     }
 
     @ExceptionHandler(value = CorsBizException.class)
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<String> corsBizException(CorsBizException e) {
+    public AjaxJson<String> corsBizException(CorsBizException e, HttpServletResponse response) {
         log.warn("跨域异常:", e);
-        return new AjaxJson<>(e.getCode(), e.getMessage());
+        return bizException(e, response);
     }
 
     @ExceptionHandler(value = ErrorPageBizException.class)
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<?> errorPageBizException(ErrorPageBizException e) {
-        if (RequestHolder.isAxiosRequest()) {
-            return AjaxJson.getError(e.getCode(), e.getMessage());
-        }
-        try {
-            String errorPageUrl = systemConfigService.getErrorPageUrl(e.getCode(), e.getMessage());
-            RequestHolder.getResponse().sendRedirect(errorPageUrl);
-        } catch (IOException ex) {
-            return AjaxJson.getError(e.getCode(), e.getMessage());
-        }
-
-        return null;
+    public AjaxJson<?> errorPageBizException(ErrorPageBizException e, HttpServletResponse response) {
+        response.setStatus(e.getHttpStatus());
+        return jsonOrRedirect(() -> AjaxJson.getError(e.getCode(), e.getMessage()),
+                () -> errorPageUrlProvider.getErrorPageUrl(e.getCode(), e.getMessage()));
     }
-
 
     @ExceptionHandler(value = BizException.class)
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<String> bizException(BizException e) {
+    public AjaxJson<String> bizException(BizException e, HttpServletResponse response) {
+        response.setStatus(e.getHttpStatus());
         return new AjaxJson<>(e.getCode(), e.getMessage());
     }
 
     // ---------------------- biz exception end ----------------------
 
-
-    // ---------------------- system exception end ----------------------
+    // ---------------------- system exception start ----------------------
 
     @ExceptionHandler(value = UploadFileFailSystemException.class)
     @ResponseBody
     @ResponseStatus
     public AjaxJson<String> uploadFileFailSystemException(UploadFileFailSystemException e) {
-        log.warn("上传文件失败, 存储类型: {}, 上传路径: {}, 输入流可用字节数: {}, 响应码: {}, 响应体: {}",
-                e.getStorageTypeEnum(), e.getUploadPath(), e.getInputStreamAvailable(), e.getResponseCode(), e.getResponseBody());
-        return new AjaxJson<>(e.getCode(), e.getMessage());
-    }
-
-    @ExceptionHandler(value = ZFileAuthorizationSystemException.class)
-    @ResponseBody
-    @ResponseStatus
-    public AjaxJson<?> zfileAuthorizationSystemException(ZFileAuthorizationSystemException e) {
+        log.warn("上传文件失败, 存储类型: {}, 上传路径: {}, 输入流可用字节数: {}, 响应码: {}, 响应摘要: {}",
+                e.getStorageType(), e.getUploadPath(), e.getInputStreamAvailable(),
+                e.getResponseCode(), LogSanitizer.summarize(e.getResponseBody()));
         return new AjaxJson<>(e.getCode(), e.getMessage());
     }
 
@@ -272,42 +197,41 @@ public class GlobalExceptionHandler {
         return new AjaxJson<>(e.getCode(), e.getMessage());
     }
 
-
-
     // ---------------------- system exception end ----------------------
 
+    // ---------------------- common exception start ----------------------
 
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    @ResponseBody
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public AjaxJson<?> missingRequestParameter(MissingServletRequestParameterException exception) {
+        return AjaxJson.getError(ErrorCode.BIZ_BAD_REQUEST.getCode(), "缺少请求参数: " + exception.getParameterName());
+    }
 
-    // ---------------------- common exception end ----------------------
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ResponseBody
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public AjaxJson<?> unreadableRequestBody(HttpMessageNotReadableException exception) {
+        log.warn("请求体解析失败: {}", LogSanitizer.sanitize(exception.getMessage()));
+        return AjaxJson.getError(ErrorCode.BIZ_BAD_REQUEST.getCode(), "请求体格式或字段值不合法");
+    }
 
     @ExceptionHandler(value = {MethodArgumentNotValidException.class, BindException.class})
     @ResponseBody
     @ResponseStatus(code = HttpStatus.BAD_REQUEST)
-    public AjaxJson<Map<String, String>> handleValidException(Exception e) {
-        BindingResult bindingResult = null;
-        if (e instanceof MethodArgumentNotValidException) {
-            bindingResult = ((MethodArgumentNotValidException) e).getBindingResult();
-        } else if (e instanceof BindException) {
-            bindingResult = ((BindException) e).getBindingResult();
-        }
+    public AjaxJson<Map<String, String>> handleValidException(BindException e) {
         Map<String, String> errorMap = new HashMap<>(16);
-
-        Optional.ofNullable(bindingResult)
-                .map(BindingResult::getFieldErrors)
-                .ifPresent(fieldErrors -> {
-                    for (FieldError fieldError : fieldErrors) {
-                        errorMap.put(fieldError.getField(), fieldError.getDefaultMessage());
-                    }
-                });
+        for (FieldError fieldError : e.getBindingResult().getFieldErrors()) {
+            errorMap.put(fieldError.getField(), fieldError.getDefaultMessage());
+        }
         return new AjaxJson<>(ErrorCode.BIZ_BAD_REQUEST.getCode(), ErrorCode.BIZ_BAD_REQUEST.getMessage(), errorMap);
-
     }
 
     @ExceptionHandler({FileNotFoundException.class})
     @ResponseBody
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    public AjaxJson<Void> fileNotFound() {
-        return AjaxJson.getError("文件不存在");
+    public AjaxJson<String> fileNotFound() {
+        return new AjaxJson<>(ErrorCode.BIZ_FILE_NOT_EXIST.getCode(), ErrorCode.BIZ_FILE_NOT_EXIST.getMessage());
     }
 
 
@@ -317,43 +241,40 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NotLoginException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     @ResponseBody
-    public AjaxJson<?> handlerNotLoginException(NotLoginException e) {
-        if (RequestHolder.isAxiosRequest()) {
-            return AjaxJson.getUnauthorizedResult();
-        }
-        try {
-            String domain = systemConfigService.getRealFrontDomain();
-            if (StringUtils.isBlank(domain)) {
-                domain = "";
-            }
-            String loginUrl = StringUtils.concat(domain, "/login");
-            RequestHolder.getResponse().sendRedirect(loginUrl);
-        } catch (IOException ex) {
-            return AjaxJson.getUnauthorizedResult();
-        }
-
-        return null;
+    public AjaxJson<?> handleNotLoginException(NotLoginException e) {
+        return jsonOrRedirect(AjaxJson::getUnauthorizedResult, () -> errorPageUrlProvider.getLoginUrl());
     }
 
+    /**
+     * 兜底处理器. Spring MVC 的请求错误（请求方法、Content-Type、参数类型不匹配等）按其自带状态码返回，
+     * 原因链中的业务异常按业务异常返回，其余为 500.
+     */
     @ExceptionHandler
     @ResponseBody
-    @ResponseStatus
-    public AjaxJson<?> extraExceptionHandler(Exception e) {
-        ExceptionType exceptionType = getExceptionType(e);
-        if (exceptionType == ExceptionType.IGNORE_PRINT_STACK_TRACE_EXCEPTION) {
-            log.warn(e.getMessage());
-        } else if (exceptionType == ExceptionType.OTHER) {
-            log.error(e.getMessage(), e);
-        } else if (exceptionType == ExceptionType.SPECIFY_MESSAGE_EXCEPTION) {
-            if (exceptionMessage.get() != null) {
-                String message = exceptionMessage.get();
-                log.error("发生异常: {}", message,e );
-                exceptionMessage.remove();
-                return AjaxJson.getError(message);
+    public AjaxJson<?> extraExceptionHandler(Exception e, HttpServletResponse response) {
+        int requestErrorStatus = requestErrorStatus(e);
+        if (requestErrorStatus > 0 && requestErrorStatus < HttpStatus.INTERNAL_SERVER_ERROR.value()) {
+            log.warn("请求无法处理, status: {}, message: {}", requestErrorStatus, LogSanitizer.sanitize(e.getMessage()));
+            response.setStatus(requestErrorStatus);
+            return AjaxJson.getError(requestErrorCode(requestErrorStatus).getCode(), e.getMessage());
+        }
+        response.setStatus(requestErrorStatus > 0 ? requestErrorStatus : HttpStatus.INTERNAL_SERVER_ERROR.value());
+
+        ExceptionClassification classification = classify(e);
+        switch (classification.type()) {
+            case IGNORE_EXCEPTION -> {
+                return null;
             }
-        } else if (exceptionType == ExceptionType.IGNORE_EXCEPTION) {
-            // 忽略异常
-            return null;
+            case BIZ_EXCEPTION -> {
+                log.warn(e.getMessage());
+                return bizException(classification.bizException(), response);
+            }
+            case SPECIFY_MESSAGE_EXCEPTION -> {
+                log.error("发生异常: {}", classification.message(), e);
+                response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+                return AjaxJson.getError(classification.message());
+            }
+            case OTHER -> log.error(e.getMessage(), e);
         }
 
         if (e.getClass() == Exception.class) {
@@ -363,35 +284,104 @@ public class GlobalExceptionHandler {
         }
     }
 
+    /**
+     * Ajax 请求直接返回 JSON；只接受 SSE 的请求只返回状态码；浏览器直接访问时重定向到前端错误页，重定向失败时退回 JSON。
+     */
+    private AjaxJson<?> jsonOrRedirect(Supplier<AjaxJson<?>> jsonResult, Supplier<String> redirectUrl) {
+        if (acceptsEventStreamOnly(RequestHolder.getRequest())) {
+            return null;
+        }
+        if (RequestHolder.isAxiosRequest()) {
+            return jsonResult.get();
+        }
+        try {
+            RequestHolder.getResponse().sendRedirect(redirectUrl.get());
+        } catch (IOException ex) {
+            return jsonResult.get();
+        }
+        return null;
+    }
 
-    private static ExceptionType getExceptionType(Exception e) {
+    /**
+     * 判断请求是否只接受 SSE（如浏览器原生 EventSource 发出的 Accept: text/event-stream）。这类请求无法协商出 JSON，
+     * 返回 AjaxJson 会使异常处理失败、原异常抛给容器；重定向到的错误页也无法被 SSE 客户端解析。
+     *
+     * @param   request
+     *          当前请求
+     * @return  Accept 包含 text/event-stream 且不接受 application/json 时返回 true，Accept 缺失或格式无效时返回 false
+     */
+    private static boolean acceptsEventStreamOnly(HttpServletRequest request) {
+        List<MediaType> acceptTypes;
+        try {
+            acceptTypes = MediaType.parseMediaTypes(request.getHeader(HttpHeaders.ACCEPT));
+        } catch (InvalidMediaTypeException e) {
+            return false;
+        }
+        return acceptTypes.stream().anyMatch(MediaType.TEXT_EVENT_STREAM::equalsTypeAndSubtype)
+                && acceptTypes.stream().noneMatch(MediaType.APPLICATION_JSON::isCompatibleWith);
+    }
+
+    /**
+     * @return  Spring MVC 请求错误的状态码，其他异常返回 0
+     */
+    private static int requestErrorStatus(Exception e) {
+        if (e instanceof ErrorResponse errorResponse) {
+            return errorResponse.getStatusCode().value();
+        }
+        // 参数类型不匹配未实现 ErrorResponse，Spring 默认按 400 处理。
+        if (e instanceof TypeMismatchException) {
+            return HttpStatus.BAD_REQUEST.value();
+        }
+        return 0;
+    }
+
+    private static ErrorCode requestErrorCode(int status) {
+        return switch (status) {
+            case 404 -> ErrorCode.BIZ_NOT_FOUND;
+            case 405 -> ErrorCode.BIZ_METHOD_NOT_ALLOWED;
+            default -> ErrorCode.BIZ_BAD_REQUEST;
+        };
+    }
+
+    private static ExceptionClassification classify(Exception e) {
         int findCauseCount = 0;
+        Throwable cause = e;
         do {
-            if (e instanceof BizException) {
-                return ExceptionType.IGNORE_PRINT_STACK_TRACE_EXCEPTION;
-            } else if (e instanceof ClientAbortException) {
-                return ExceptionType.IGNORE_EXCEPTION;
-            } else if (e instanceof SQLiteException && e.getMessage().contains("database is locked")) {
-                exceptionMessage.set("数据库繁忙，请稍后再试");
-                return ExceptionType.SPECIFY_MESSAGE_EXCEPTION;
+            if (cause instanceof BizException bizException) {
+                return new ExceptionClassification(ExceptionType.BIZ_EXCEPTION, null, bizException);
+            } else if (cause instanceof ClientAbortException || cause instanceof AsyncRequestNotUsableException) {
+                return new ExceptionClassification(ExceptionType.IGNORE_EXCEPTION, null, null);
+            } else if (cause instanceof SQLiteException && cause.getMessage() != null && cause.getMessage().contains("database is locked")) {
+                return new ExceptionClassification(ExceptionType.SPECIFY_MESSAGE_EXCEPTION, "数据库繁忙，请稍后再试", null);
             }
-            e = (Exception) e.getCause();
+            cause = cause.getCause();
             findCauseCount++;
-        } while (e != null && findCauseCount < MAX_FIND_CAUSE_EXCEPTION_DEPTH);
+        } while (cause != null && findCauseCount < MAX_FIND_CAUSE_EXCEPTION_DEPTH);
 
-        return ExceptionType.OTHER;
+        return new ExceptionClassification(ExceptionType.OTHER, null, null);
+    }
+
+    /**
+     * @param   message
+     *          仅 {@link ExceptionType#SPECIFY_MESSAGE_EXCEPTION} 时返回给前端的提示
+     * @param   bizException
+     *          仅 {@link ExceptionType#BIZ_EXCEPTION} 时为原因链中的业务异常
+     */
+    private record ExceptionClassification(ExceptionType type, String message, BizException bizException) {
+
     }
 
     enum ExceptionType {
+
         /**
          * 忽略打印异常信息和堆栈信息
          */
         IGNORE_EXCEPTION,
 
         /**
-         * 仅打印异常信息, 不打印堆栈信息
+         * 原因链中有业务异常，仅打印异常信息，按业务异常返回
          */
-        IGNORE_PRINT_STACK_TRACE_EXCEPTION,
+        BIZ_EXCEPTION,
 
         /**
          * 不打印堆栈信息，但指定异常信息
@@ -402,5 +392,7 @@ public class GlobalExceptionHandler {
          * 其他异常, 打印异常信息和堆栈信息
          */
         OTHER;
+
     }
+
 }

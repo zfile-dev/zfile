@@ -7,6 +7,9 @@
     <id column="id" jdbcType="INTEGER" property="id" />
     <result column="username" jdbcType="VARCHAR" property="username" />
     <result column="nickname" jdbcType="VARCHAR" property="nickname" />
+    <result column="email" jdbcType="VARCHAR" property="email" />
+    <result column="email_verified" jdbcType="BIT" property="emailVerified" />
+    <result column="pending_email" jdbcType="VARCHAR" property="pendingEmail" />
     <result column="password" jdbcType="VARCHAR" property="password" />
     <result column="salt" jdbcType="VARCHAR" property="salt" />
     <result column="enable" jdbcType="BIT" property="enable" />
@@ -16,34 +19,41 @@
   </resultMap>
   <sql id="Base_Column_List">
     <!--@mbg.generated-->
-    id, `username`, `nickname`, `password`, salt, `enable`, create_time, update_time, default_permissions
+    id, `username`, `nickname`, `email`, email_verified, pending_email, `password`, salt, `enable`, create_time, update_time, default_permissions
   </sql>
 
   <select id="findIdByUsername" resultType="int">
     select
          id
     from
-        user
+        `user`
     where
         username = #{username}
   </select>
 
+  <select id="findIdByVerifiedEmail" resultType="int">
+    select id
+    from `user`
+    where email = #{email}
+      and email_verified = true
+  </select>
+
   <select id="countByUsername" resultType="int">
     select count(1)
-    from user
+    from `user`
     where username = #{username}
     <if test="ignoreId != null">
       and id != #{ignoreId}
     </if>
   </select>
 
-  <update id="updateUserNameAndPwdById">
-    update
-        user
-    set
-        username = #{username},
-        password = #{password}
-    where
-        id = #{id}
-  </update>
+  <select id="countByEmail" resultType="int">
+    select count(1)
+    from `user`
+    where email = #{email}
+    <if test="ignoreId != null">
+      and id != #{ignoreId}
+    </if>
+  </select>
+
 </mapper>

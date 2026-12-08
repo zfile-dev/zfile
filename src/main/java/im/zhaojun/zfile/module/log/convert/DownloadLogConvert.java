@@ -16,9 +16,15 @@ import org.springframework.stereotype.Component;
 @Mapper(componentModel = "spring")
 public interface DownloadLogConvert {
 
-	@Mapping(source = "downloadLog.id", target = "id")
-	@Mapping(source = "storageSource.name", target = "storageName")
-	@Mapping(source = "storageSource.type", target = "storageType")
-	DownloadLogResult entityToResultList(DownloadLog downloadLog, StorageSource storageSource);
+    @Mapping(source = "downloadLog.id", target = "id")
+    @Mapping(source = "downloadLog.downloadType", target = "downloadType")
+    @Mapping(source = "downloadLog.shareKey", target = "shareKey")
+    @Mapping(source = "downloadLog.fileCount", target = "fileCount")
+    @Mapping(source = "downloadLog.fileList", target = "fileList")
+    @Mapping(source = "downloadLog.storageName", target = "storageName")
+    @Mapping(source = "storageSource.type", target = "storageType")
+    @Mapping(target = "shortLink", ignore = true)
+    @Mapping(target = "pathLink", ignore = true)
+    DownloadLogResult entityToResultList(DownloadLog downloadLog, StorageSource storageSource);
 
 }

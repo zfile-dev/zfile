@@ -1,39 +1,21 @@
-//
-// Source code recreated from a .class file by IntelliJ IDEA
-// (powered by FernFlower decompiler)
-//
-
 package im.zhaojun.zfile.core.config.security;
 
 import cn.dev33.satoken.dao.SaTokenDao;
+import cn.dev33.satoken.dao.auto.SaTokenDaoBySessionFollowObject;
 import cn.dev33.satoken.strategy.SaStrategy;
 import cn.dev33.satoken.util.SaFoxUtil;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import com.fasterxml.jackson.datatype.jsr310.deser.LocalDateDeserializer;
-import com.fasterxml.jackson.datatype.jsr310.deser.LocalDateTimeDeserializer;
-import com.fasterxml.jackson.datatype.jsr310.deser.LocalTimeDeserializer;
-import com.fasterxml.jackson.datatype.jsr310.ser.LocalDateSerializer;
-import com.fasterxml.jackson.datatype.jsr310.ser.LocalDateTimeSerializer;
-import com.fasterxml.jackson.datatype.jsr310.ser.LocalTimeSerializer;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.aot.hint.MemberCategory;
+import org.springframework.aot.hint.annotation.RegisterReflection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
-import org.springframework.stereotype.Component;
 
-import java.lang.reflect.Field;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.Vector;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -42,92 +24,55 @@ import java.util.concurrent.TimeUnit;
  * @author click33
  * @since 1.34.0
  */
-@Component
-@ConditionalOnProperty(name = "spring.data.redis.host")
-public class SaTokenDaoRedisJackson implements SaTokenDao {
-
-    public static final String DATE_TIME_PATTERN = "yyyy-MM-dd HH:mm:ss";
-    public static final String DATE_PATTERN = "yyyy-MM-dd";
-    public static final String TIME_PATTERN = "HH:mm:ss";
-    public static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern(DATE_TIME_PATTERN);
-    public static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern(DATE_PATTERN);
-    public static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern(TIME_PATTERN);
-
-    /**
-     * ObjectMapper 对象 (以 public 作用域暴露出此对象，方便开发者二次更改配置)
-     *
-     * <p> 例如：
-     * 	<pre>
-     *      SaTokenDaoRedisJackson redisJackson = (SaTokenDaoRedisJackson) SaManager.getSaTokenDao();
-     *      redisJackson.objectMapper.xxx = xxx;
-     * 	</pre>
-     * </p>
-     */
-    public ObjectMapper objectMapper;
+// 值序列化器写入默认类型信息，Session 终端列表按实际类型 Vector 记录，反序列化时反射调用其构造器。
+@RegisterReflection(classes = Vector.class, memberCategories = MemberCategory.INVOKE_DECLARED_CONSTRUCTORS)
+public class SaTokenDaoRedisJackson implements SaTokenDaoBySessionFollowObject {
 
     /**
      * String 读写专用
      */
-    public StringRedisTemplate stringRedisTemplate;
+    private final StringRedisTemplate stringRedisTemplate;
 
     /**
      * Object 读写专用
      */
-    public RedisTemplate<String, Object> objectRedisTemplate;
+    private final RedisTemplate<String, Object> objectRedisTemplate;
 
     /**
      * 标记：是否已初始化成功
      */
-    public boolean isInit;
+    private boolean isInit;
 
-    @Autowired
-    public void init(RedisConnectionFactory connectionFactory) {
-        // 如果已经初始化成功了，就立刻退出，不重复初始化
-        if(this.isInit) {
-            return;
-        }
+    /**
+     * 创建 Redis 版 Sa-Token DAO。
+     *
+     * @param   stringRedisTemplate
+     *          字符串值读写模板
+     * @param   objectRedisTemplate
+     *          对象值读写模板，值序列化器须来自 {@link #createValueSerializer()}
+     */
+    public SaTokenDaoRedisJackson(StringRedisTemplate stringRedisTemplate,
+                                  RedisTemplate<String, Object> objectRedisTemplate) {
+        this.stringRedisTemplate = stringRedisTemplate;
+        this.objectRedisTemplate = objectRedisTemplate;
+    }
 
-        // 指定相应的序列化方案
+    /**
+     * 基于连接工厂创建字符串模板和使用 Jackson 值序列化器的对象模板。
+     *
+     * @param   connectionFactory
+     *          Redis 连接工厂
+     *
+     * @return  Redis 版 Sa-Token DAO
+     */
+    public static SaTokenDaoRedisJackson create(RedisConnectionFactory connectionFactory) {
         StringRedisSerializer keySerializer = new StringRedisSerializer();
-        GenericJackson2JsonRedisSerializer valueSerializer = new GenericJackson2JsonRedisSerializer();
+        GenericJackson2JsonRedisSerializer valueSerializer = createValueSerializer();
 
-        // 通过反射获取Mapper对象, 增加一些配置, 增强兼容性
-        try {
-            Field field = GenericJackson2JsonRedisSerializer.class.getDeclaredField("mapper");
-            field.setAccessible(true);
-            this.objectMapper = (ObjectMapper) field.get(valueSerializer);
-
-            // 配置[忽略未知字段]
-            this.objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-
-            // 配置[时间类型转换]
-            JavaTimeModule timeModule = new JavaTimeModule();
-
-            // LocalDateTime序列化与反序列化
-            timeModule.addSerializer(new LocalDateTimeSerializer(DATE_TIME_FORMATTER));
-            timeModule.addDeserializer(LocalDateTime.class, new LocalDateTimeDeserializer(DATE_TIME_FORMATTER));
-
-            // LocalDate序列化与反序列化
-            timeModule.addSerializer(new LocalDateSerializer(DATE_FORMATTER));
-            timeModule.addDeserializer(LocalDate.class, new LocalDateDeserializer(DATE_FORMATTER));
-
-            // LocalTime序列化与反序列化
-            timeModule.addSerializer(new LocalTimeSerializer(TIME_FORMATTER));
-            timeModule.addDeserializer(LocalTime.class, new LocalTimeDeserializer(TIME_FORMATTER));
-
-            this.objectMapper.registerModule(timeModule);
-
-            // 重写 SaSession 生成策略
-            SaStrategy.instance.createSession = (sessionId) -> new SaSessionForJacksonCustomized(sessionId);
-        } catch (Exception e) {
-            System.err.println(e.getMessage());
-        }
-        // 构建StringRedisTemplate
         StringRedisTemplate stringTemplate = new StringRedisTemplate();
         stringTemplate.setConnectionFactory(connectionFactory);
         stringTemplate.afterPropertiesSet();
 
-        // 构建RedisTemplate
         RedisTemplate<String, Object> template = new RedisTemplate<>();
         template.setConnectionFactory(connectionFactory);
         template.setKeySerializer(keySerializer);
@@ -136,32 +81,40 @@ public class SaTokenDaoRedisJackson implements SaTokenDao {
         template.setHashValueSerializer(valueSerializer);
         template.afterPropertiesSet();
 
-        // 开始初始化相关组件
-        this.stringRedisTemplate = stringTemplate;
-        this.objectRedisTemplate = template;
+        return new SaTokenDaoRedisJackson(stringTemplate, template);
+    }
+
+    @Override
+    public void init() {
+        if(this.isInit) {
+            return;
+        }
+
+        // 重写 SaSession 生成策略
+        SaStrategy.instance.createSession = SaSessionForJacksonCustomized::new;
 
         // 打上标记，表示已经初始化成功，后续无需再重新初始化
         this.isInit = true;
     }
 
+    static GenericJackson2JsonRedisSerializer createValueSerializer() {
+        return GenericJackson2JsonRedisSerializer.builder()
+                .objectMapper(SaTokenJacksonSupport.createObjectMapper())
+                .defaultTyping(true)
+                .build();
+    }
 
-    /**
-     * 获取Value，如无返空
-     */
+
     @Override
     public String get(String key) {
         return stringRedisTemplate.opsForValue().get(key);
     }
 
-    /**
-     * 写入Value，并设定存活时间 (单位: 秒)
-     */
     @Override
     public void set(String key, String value, long timeout) {
         if(timeout == 0 || timeout <= SaTokenDao.NOT_VALUE_EXPIRE)  {
             return;
         }
-        // 判断是否为永不过期
         if(timeout == SaTokenDao.NEVER_EXPIRE) {
             stringRedisTemplate.opsForValue().set(key, value);
         } else {
@@ -169,9 +122,6 @@ public class SaTokenDaoRedisJackson implements SaTokenDao {
         }
     }
 
-    /**
-     * 修修改指定key-value键值对 (过期时间不变)
-     */
     @Override
     public void update(String key, String value) {
         long expire = getTimeout(key);
@@ -182,34 +132,21 @@ public class SaTokenDaoRedisJackson implements SaTokenDao {
         this.set(key, value, expire);
     }
 
-    /**
-     * 删除Value
-     */
     @Override
     public void delete(String key) {
         stringRedisTemplate.delete(key);
     }
 
-    /**
-     * 获取Value的剩余存活时间 (单位: 秒)
-     */
     @Override
     public long getTimeout(String key) {
         return stringRedisTemplate.getExpire(key);
     }
 
-    /**
-     * 修改Value的剩余存活时间 (单位: 秒)
-     */
     @Override
     public void updateTimeout(String key, long timeout) {
-        // 判断是否想要设置为永久
         if(timeout == SaTokenDao.NEVER_EXPIRE) {
-            long expire = getTimeout(key);
-            if(expire == SaTokenDao.NEVER_EXPIRE) {
-                // 如果其已经被设置为永久，则不作任何处理
-            } else {
-                // 如果尚未被设置为永久，那么再次set一次
+            // Redis 无法把已有过期时间改为永久，只能重新写入一次
+            if(getTimeout(key) != SaTokenDao.NEVER_EXPIRE) {
                 this.set(key, this.get(key), timeout);
             }
             return;
@@ -217,25 +154,30 @@ public class SaTokenDaoRedisJackson implements SaTokenDao {
         stringRedisTemplate.expire(key, timeout, TimeUnit.SECONDS);
     }
 
-
-
-    /**
-     * 获取Object，如无返空
-     */
     @Override
     public Object getObject(String key) {
         return objectRedisTemplate.opsForValue().get(key);
     }
 
     /**
-     * 写入Object，并设定存活时间 (单位: 秒)
+     * 按指定类型获取 Object，不存在时返回 null（Sa-Token 1.41 起新增的抽象方法）。
+     *
+     * @param   key
+     *          缓存 key
+     * @param   classType
+     *          期望的对象类型
+     * @return  反序列化后的对象，找不到则返回 null
      */
+    @Override
+    public <T> T getObject(String key, Class<T> classType) {
+        return SaTokenJacksonSupport.castOrNull(getObject(key), classType);
+    }
+
     @Override
     public void setObject(String key, Object object, long timeout) {
         if(timeout == 0 || timeout <= SaTokenDao.NOT_VALUE_EXPIRE)  {
             return;
         }
-        // 判断是否为永不过期
         if(timeout == SaTokenDao.NEVER_EXPIRE) {
             objectRedisTemplate.opsForValue().set(key, object);
         } else {
@@ -243,9 +185,6 @@ public class SaTokenDaoRedisJackson implements SaTokenDao {
         }
     }
 
-    /**
-     * 更新Object (过期时间不变)
-     */
     @Override
     public void updateObject(String key, Object object) {
         long expire = getObjectTimeout(key);
@@ -256,34 +195,21 @@ public class SaTokenDaoRedisJackson implements SaTokenDao {
         this.setObject(key, object, expire);
     }
 
-    /**
-     * 删除Object
-     */
     @Override
     public void deleteObject(String key) {
         objectRedisTemplate.delete(key);
     }
 
-    /**
-     * 获取Object的剩余存活时间 (单位: 秒)
-     */
     @Override
     public long getObjectTimeout(String key) {
         return objectRedisTemplate.getExpire(key);
     }
 
-    /**
-     * 修改Object的剩余存活时间 (单位: 秒)
-     */
     @Override
     public void updateObjectTimeout(String key, long timeout) {
-        // 判断是否想要设置为永久
         if(timeout == SaTokenDao.NEVER_EXPIRE) {
-            long expire = getObjectTimeout(key);
-            if(expire == SaTokenDao.NEVER_EXPIRE) {
-                // 如果其已经被设置为永久，则不作任何处理
-            } else {
-                // 如果尚未被设置为永久，那么再次set一次
+            // Redis 无法把已有过期时间改为永久，只能重新写入一次
+            if (getObjectTimeout(key) != SaTokenDao.NEVER_EXPIRE) {
                 this.setObject(key, this.getObject(key), timeout);
             }
             return;
@@ -292,9 +218,6 @@ public class SaTokenDaoRedisJackson implements SaTokenDao {
     }
 
 
-    /**
-     * 搜索数据
-     */
     @Override
     public List<String> searchData(String prefix, String keyword, int start, int size, boolean sortType) {
         Set<String> keys = stringRedisTemplate.keys(prefix + "*" + keyword + "*");

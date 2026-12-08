@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{title}}</title>
+    <style>
+        :root {
+            --zf-bg-body: #f8fafc;
+            --zf-bg-card: #ffffff;
+            --zf-text-primary: #0f172a;
+            --zf-text-secondary: #475569;
+            --zf-primary: #0070f3;
+            --zf-primary-hover: #0060df;
+            --zf-border: rgba(0, 0, 0, 0.08);
+            --zf-radius: 12px;
+            --zf-shadow-card: 0 12px 32px rgba(0, 0, 0, 0.04), 0 2px 6px rgba(0, 0, 0, 0.02);
+            --zf-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: var(--zf-font-sans);
+            background-color: var(--zf-bg-body);
+            color: var(--zf-text-primary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 24px;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        .card {
+            background: var(--zf-bg-card);
+            width: 100%;
+            max-width: 480px;
+            padding: 40px;
+            border-radius: var(--zf-radius);
+            border: 1px solid var(--zf-border);
+            box-shadow: var(--zf-shadow-card);
+            text-align: left;
+            animation: slideUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            opacity: 0;
+        }
+
+        h1 {
+            font-size: 24px;
+            font-weight: 600;
+            color: var(--zf-text-primary);
+            letter-spacing: -0.02em;
+            line-height: 1.3;
+            margin: 0 0 16px;
+        }
+
+        p {
+            font-size: 15px;
+            color: var(--zf-text-secondary);
+            line-height: 1.7;
+            white-space: pre-wrap;
+        }
+
+        .actions {
+            margin-top: 32px;
+            display: flex;
+            justify-content: flex-start;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 10px 24px;
+            background-color: var(--zf-primary);
+            color: #fff;
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 500;
+            border-radius: 6px;
+            transition: all 0.2s ease;
+            box-shadow: 0 2px 4px rgba(0, 112, 243, 0.2);
+        }
+
+        .btn:hover {
+            background-color: var(--zf-primary-hover);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 8px rgba(0, 112, 243, 0.3);
+        }
+
+        .btn:focus-visible {
+            outline: 2px solid var(--zf-primary);
+            outline-offset: 2px;
+        }
+
+        .btn:active {
+            transform: translateY(0);
+            box-shadow: none;
+        }
+
+        @keyframes slideUp {
+            from {
+                opacity: 0;
+                transform: translateY(24px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @media (max-width: 480px) {
+            body {
+                padding: 20px;
+            }
+
+            .card {
+                padding: 32px 24px;
+                border-radius: 10px;
+                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+            }
+
+            h1 {
+                font-size: 22px;
+            }
+
+            .actions {
+                margin-top: 28px;
+            }
+
+            .btn {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+<main class="card">
+    <h1>{{title}}</h1>
+    <p>{{message}}</p>
+    {{loginAction}}
+</main>
+</body>
+</html>

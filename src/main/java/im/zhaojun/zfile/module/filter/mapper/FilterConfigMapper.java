@@ -36,26 +36,4 @@ public interface FilterConfigMapper extends BaseMapper<FilterConfig> {
      */
     int deleteByStorageId(@Param("storageId") Integer storageId);
 
-
-    /**
-     * 获取所有类型为禁止访问的过滤规则
-     *
-     * @param   storageId
-     *          存储 ID
-     *
-     * @return  禁止访问的过滤规则列表
-     */
-    List<FilterConfig> findByStorageIdAndInaccessible(@Param("storageId")Integer storageId);
-
-
-    /**
-     * 获取所有类型为禁止下载的过滤规则
-     *
-     * @param   storageId
-     *          存储 ID
-     *
-     * @return  禁止下载的过滤规则列表
-     */
-    List<FilterConfig> findByStorageIdAndDisableDownload(@Param("storageId")Integer storageId);
-
 }

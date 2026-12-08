@@ -4,7 +4,6 @@ import im.zhaojun.zfile.core.annotation.DemoDisable;
 import im.zhaojun.zfile.core.config.ZFileProperties;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
-import jakarta.annotation.Resource;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
@@ -20,18 +19,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class DemoDisableAspect {
 
-    @Resource
-    private ZFileProperties zFileProperties;
+    private final ZFileProperties zFileProperties;
 
-    /**
-     * 定义一个切点（通过注解）
-     */
+    public DemoDisableAspect(ZFileProperties zFileProperties) {
+        this.zFileProperties = zFileProperties;
+    }
+
     @Pointcut("@annotation(im.zhaojun.zfile.core.annotation.DemoDisable)")
     public void demoDisable() {
     }
 
     /**
-     * 在标记了 {@link DemoDisable} 注解的方法执行前进行限流校验.
+     * 在标记了 {@link DemoDisable} 注解的方法执行前拦截, 演示站点下直接拒绝操作.
      *
      * @param joinPoint 切点
      */

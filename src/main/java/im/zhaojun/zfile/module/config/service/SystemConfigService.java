@@ -1,39 +1,24 @@
 package im.zhaojun.zfile.module.config.service;
 
-import cn.hutool.core.convert.Convert;
-import cn.hutool.core.convert.ConvertException;
-import cn.hutool.core.net.url.UrlBuilder;
-import cn.hutool.core.util.EnumUtil;
 import cn.hutool.core.util.HexUtil;
-import cn.hutool.core.util.ObjUtil;
 import cn.hutool.crypto.SecureUtil;
 import cn.hutool.crypto.symmetric.SymmetricAlgorithm;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.net.rest.support.RestClientSupport;
 import im.zhaojun.zfile.core.util.*;
-import im.zhaojun.zfile.module.config.annotation.JSONStringParse;
 import im.zhaojun.zfile.module.config.constant.SystemConfigConstant;
-import im.zhaojun.zfile.module.config.event.SystemConfigModifyHandlerChain;
 import im.zhaojun.zfile.module.config.mapper.SystemConfigMapper;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.model.entity.SystemConfig;
-import im.zhaojun.zfile.module.user.model.enums.LoginVerifyModeEnum;
+import im.zhaojun.zfile.module.user.constant.SessionConstant;
+import im.zhaojun.zfile.module.user.model.enums.LoginCaptchaModeEnum;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.aop.framework.AopContext;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
-import org.springframework.cache.annotation.CacheConfig;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.lang.reflect.Field;
 import java.util.*;
-
-import static im.zhaojun.zfile.module.config.service.SystemConfigService.CACHE_NAME;
-
 
 /**
  * 系统设置 Service
@@ -42,12 +27,9 @@ import static im.zhaojun.zfile.module.config.service.SystemConfigService.CACHE_N
  */
 @Slf4j
 @Service
-@CacheConfig(cacheNames = CACHE_NAME)
 public class SystemConfigService {
 
     public static final String CACHE_NAME = "systemConfig";
-
-    private static final String SERIAL_VERSION_UID_FIELD_NAME = "serialVersionUID";
 
     @Resource
     private SystemConfigMapper systemConfigMapper;
@@ -56,125 +38,46 @@ public class SystemConfigService {
     private CacheManager cacheManager;
 
     @Resource
-    private SystemConfigModifyHandlerChain systemConfigModifyHandlerChain;
+    private SystemConfigQueryService systemConfigQueryService;
 
-    private final Class<SystemConfigDTO> systemConfigClazz = SystemConfigDTO.class;
-
-    public static final List<String> ignoreFieldList = Arrays.asList("domain");
+    @Resource
+    private SystemConfigCommandService systemConfigCommandService;
 
     /**
-     * 获取系统设置, 如果缓存中有, 则去缓存取, 没有则查询数据库并写入到缓存中.
+     * 获取系统设置, 优先从缓存读取.
      *
      * @return  系统设置
      */
-    @Cacheable(key = "'dto'")
     public SystemConfigDTO getSystemConfig() {
-        SystemConfigDTO systemConfigDTO = new SystemConfigDTO();
-        List<SystemConfig> systemConfigList = systemConfigMapper.findAll();
+        return systemConfigQueryService.getSystemConfig();
+    }
 
-        for (SystemConfig systemConfig : systemConfigList) {
-            String key = systemConfig.getName();
-            if (ignoreFieldList.contains(key)) {
-                if (log.isTraceEnabled()) {
-                    log.trace("从数据库加载字段填充到 DTO 时，忽略字段: {}", key);
-                }
-                continue;
-            }
-            try {
-                Field field = systemConfigClazz.getDeclaredField(key);
-                field.setAccessible(true);
-                String strVal = systemConfig.getValue();
-                Class<?> fieldType = field.getType();
-
-                Object convertVal;
-                if (EnumUtil.isEnum(fieldType)) {
-                    convertVal = EnumConvertUtils.convertStrToEnum(fieldType, strVal);
-                } else if (field.isAnnotationPresent(JSONStringParse.class)) {
-                    // 如果类是 Collection 类型, 则需要将 JSON 字符串转换为 List
-                    if (Collection.class.isAssignableFrom(fieldType)) {
-                        Class<?> genericType = ClassUtils.getGenericType(field);
-                        convertVal = JSONArray.parseArray(strVal, genericType);
-                    } else {
-                        // 否则转换为普通对象
-                        convertVal = JSONObject.parseObject(strVal, fieldType);
-                    }
-                } else {
-                    convertVal = Convert.convert(fieldType, strVal);
-                }
-                field.set(systemConfigDTO, convertVal);
-            } catch (NoSuchFieldException | IllegalAccessException | ConvertException e) {
-                log.error("通过反射, 将字段 {} 注入 SystemConfigDTO 时出现异常:", key, e);
-            }
+    /**
+     * 获取会话有效期配置完整的系统设置.
+     *
+     * @return  系统设置
+     *
+     * @throws  BizException 会话有效期选项为空、缺少默认值或默认值不在选项内时抛出
+     */
+    public SystemConfigDTO requireSessionConfig() {
+        SystemConfigDTO config = getSystemConfig();
+        List<Integer> options = config.getSessionExpireOptions();
+        Integer defaultMinutes = config.getSessionExpireDefault();
+        if (options == null || options.isEmpty() || defaultMinutes == null || !options.contains(defaultMinutes)) {
+            throw new BizException(ErrorCode.SYSTEM_ERROR, "会话有效期配置缺失或无效");
         }
-
-        return systemConfigDTO;
+        return config;
     }
 
 
     /**
-     * 更新系统设置, 并清空缓存中的内容.
+     * 更新系统设置, 缓存失效与运行时配置刷新见 {@link SystemConfigCommandService#updateSystemConfig}.
      *
      * @param   systemConfigDTO
      *          系统设置 dto
      */
-    @Transactional(rollbackFor = Exception.class)
-    @CacheEvict(allEntries = true)
-    public synchronized void updateSystemConfig(SystemConfigDTO systemConfigDTO) {
-        // 获取更新前的值
-        List<SystemConfig> systemConfigListInDb = systemConfigMapper.findAll();
-        Map<String, SystemConfig> systemConfigMapInDb = CollectionUtils.toMap(systemConfigListInDb, null, SystemConfig::getName);
-
-        // 存储更新后的值
-        List<SystemConfig> updateSystemConfigList = new ArrayList<>();
-
-        Field[] fields = systemConfigClazz.getDeclaredFields();
-        for (Field field : fields) {
-            // 获取数据库中的值对象
-            String key = field.getName();
-            if (SERIAL_VERSION_UID_FIELD_NAME.equals(key)) {
-                continue;
-            }
-            SystemConfig systemConfig = systemConfigMapInDb.get(key);
-            if (systemConfig != null) {
-                field.setAccessible(true);
-                Object val = null;
-
-                try {
-                    val = field.get(systemConfigDTO);
-                } catch (IllegalAccessException e) {
-                    log.error("通过反射, 从 SystemConfigDTO 获取字段 {}  时出现异常:", key, e);
-                }
-
-                if (val != null) {
-                    // 如果是枚举类型, 则取 value 值.
-                    if (EnumUtil.isEnum(val)) {
-                        val = EnumConvertUtils.convertEnumToStr(val);
-                    } else if (field.isAnnotationPresent(JSONStringParse.class)) {
-                        val = JSONObject.toJSONString(val);
-                    }
-                    // 如果和原来的值一样, 则跳过
-                    String originVal = systemConfig.getValue();
-                    if (ObjUtil.equals(originVal, val)) {
-                        continue;
-                    }
-                    // 将更新后的值存到更新列表中
-                    SystemConfig updateSystemConfig = new SystemConfig();
-                    updateSystemConfig.setId(systemConfig.getId());
-                    updateSystemConfig.setName(systemConfig.getName());
-                    updateSystemConfig.setValue(Convert.toStr(val));
-                    updateSystemConfig.setTitle(systemConfig.getTitle());
-                    updateSystemConfigList.add(updateSystemConfig);
-                }
-            } else {
-                log.warn("尝试保存系统配置表中不存在字段: {}", key);
-            }
-        }
-
-        updateSystemConfigList.forEach(systemConfigInForm -> {
-            SystemConfig systemConfigInDb = systemConfigMapInDb.get(systemConfigInForm.getName());
-            systemConfigModifyHandlerChain.execute(systemConfigInDb, systemConfigInForm);
-            systemConfigMapper.updateById(systemConfigInForm);
-        });
+    public void updateSystemConfig(SystemConfigDTO systemConfigDTO) {
+        systemConfigCommandService.updateSystemConfig(systemConfigDTO);
     }
 
 
@@ -184,19 +87,19 @@ public class SystemConfigService {
      * @return  AES Hex 格式密钥
      */
     public synchronized String getAesHexKeyOrGenerate() {
-        SystemConfigDTO systemConfigDTO = ((SystemConfigService)AopContext.currentProxy()).getSystemConfig();
+        SystemConfigDTO systemConfigDTO = getSystemConfig();
         String aesHexKey = systemConfigDTO.getRsaHexKey();
         if (StringUtils.isEmpty(aesHexKey)) {
             byte[] key = SecureUtil.generateKey(SymmetricAlgorithm.AES.getValue()).getEncoded();
             aesHexKey = HexUtil.encodeHexStr(key);
 
-            SystemConfig loginVerifyModeConfig = systemConfigMapper.findByName(SystemConfigConstant.AES_HEX_KEY);
-            loginVerifyModeConfig.setValue(aesHexKey);
-            systemConfigMapper.updateById(loginVerifyModeConfig);
+            SystemConfig aesKeyConfig = systemConfigMapper.findByName(SystemConfigConstant.AES_HEX_KEY);
+            aesKeyConfig.setValue(aesHexKey);
+            systemConfigMapper.updateById(aesKeyConfig);
             systemConfigDTO.setRsaHexKey(aesHexKey);
 
             Cache cache = cacheManager.getCache(CACHE_NAME);
-            Optional.ofNullable(cache).ifPresent(cache1 -> cache1.put("dto", systemConfigDTO));
+            Optional.ofNullable(cache).ifPresent(cache1 -> cache1.put(SystemConfigQueryService.CACHE_KEY, systemConfigDTO));
         }
         return aesHexKey;
     }
@@ -208,7 +111,7 @@ public class SystemConfigService {
      * @return  前端站点域名
      */
     public String getFrontDomain() {
-        SystemConfigDTO systemConfigDTO = ((SystemConfigService)AopContext.currentProxy()).getSystemConfig();
+        SystemConfigDTO systemConfigDTO = getSystemConfig();
         return systemConfigDTO.getFrontDomain();
     }
 
@@ -219,21 +122,19 @@ public class SystemConfigService {
      * @return  实际的前端站点域名
      */
     public String getRealFrontDomain() {
-        SystemConfigDTO systemConfigDTO = ((SystemConfigService)AopContext.currentProxy()).getSystemConfig();
+        SystemConfigDTO systemConfigDTO = getSystemConfig();
         return StringUtils.firstNonNull(systemConfigDTO.getFrontDomain(), getAxiosFromDomainOrSetting(), RequestHolder.getOriginAddress());
     }
 
 
     /**
-     * 优先级：
-     * 1. 如果设置了强制后端地址，则使用强制后端地址。
-     * 2. 如果请求中有 axios-from 参数，则使用该参数。
-     * 3. 如果没有强制后端地址和 axios-from 参数，则使用请求的服务器地址（如果经过多个代理，可能不是实际的后端地址）。
+     * 依次使用强制后端地址、axios-from、请求服务器地址作为后端站点地址。
+     * 经过代理时，请求服务器地址可能与外部可访问地址不同。
      *
      * @return  后端站点地址
      */
     public String getAxiosFromDomainOrSetting() {
-        SystemConfigDTO systemConfigDTO = ((SystemConfigService)AopContext.currentProxy()).getSystemConfig();
+        SystemConfigDTO systemConfigDTO = getSystemConfig();
         if (StringUtils.isNotBlank(systemConfigDTO.getForceBackendAddress())) {
             return systemConfigDTO.getForceBackendAddress();
         } else if (StringUtils.isNotEmpty(RequestHolder.getAxiosFrom())) {
@@ -244,138 +145,114 @@ public class SystemConfigService {
     }
 
     /**
-     * 获取前端地址下的 401 页面地址.
+     * 前端 /403 页面地址.
      *
-     * @return 前端地址下的 401 页面地址.
-     *
-     */
-    public String getUnauthorizedUrl() {
-        return getUnauthorizedUrl(null, null);
-    }
-
-    /**
-     * 获取前端地址下的 401 页面地址. 可以指定 code 和 message.
-     *
-     * @param   code
-     *          指定错误码
-     *
-     * @param   message
-     *          指定错误信息
-     *
-     * @return 前端地址下的 401 页面地址.
-     */
-    public String getUnauthorizedUrl(String code, String message) {
-        String url = StringUtils.concat(getRealFrontDomain(), "/401");
-        UrlBuilder urlBuilder = UrlBuilder.of(url);
-        if (StringUtils.isNotBlank(code)) {
-            urlBuilder.addQuery("code", code);
-        }
-        if (StringUtils.isNotBlank(message)) {
-            urlBuilder.addQuery("message", message);
-        }
-        return urlBuilder.build();
-    }
-
-    /**
-     * 获取前端地址下的 403 页面地址.
-     *
-     * @return 前端地址下的 403 页面地址.
-     *
+     * @return 前端 /403 页面地址
      */
     public String getForbiddenUrl() {
         return getForbiddenUrl(null, null);
     }
 
     /**
-     * 获取前端地址下的 403 页面地址. 可以指定 code 和 message.
+     * 前端 /403 页面地址.
      *
      * @param   code
-     *          指定错误码
+     *          错误码
      *
      * @param   message
-     *          指定错误信息
+     *          错误信息
      *
-     * @return 前端地址下的 403 页面地址.
+     * @return 前端 /403 页面地址
      */
     public String getForbiddenUrl(String code, String message) {
-        String url = StringUtils.concat(getRealFrontDomain(), "/403");
-        UrlBuilder urlBuilder = UrlBuilder.of(url);
-        if (StringUtils.isNotBlank(code)) {
-            urlBuilder.addQuery("code", code);
-        }
-        if (StringUtils.isNotBlank(message)) {
-            urlBuilder.addQuery("message", message);
-        }
-        return urlBuilder.build();
+        return buildErrorPageUrl("/403", code, message);
     }
 
     /**
-     * 获取前端地址下的 404 页面地址.
-     *
-     * @return 前端地址下的 404 页面地址.
-     *
-     */
-    public String getNotFoundUrl() {
-        return getNotFoundUrl(null, null);
-    }
-
-    /**
-     * 获取前端地址下的 404 页面地址. 可以指定 code 和 message.
+     * 前端 /404 页面地址.
      *
      * @param   code
-     *          指定错误码
+     *          错误码
      *
      * @param   message
-     *          指定错误信息
+     *          错误信息
      *
-     * @return 前端地址下的 404 页面地址.
+     * @return 前端 /404 页面地址
      */
     public String getNotFoundUrl(String code, String message) {
-        String url = StringUtils.concat(getRealFrontDomain(), "/404");
-        UrlBuilder urlBuilder = UrlBuilder.of(url);
-        if (StringUtils.isNotBlank(code)) {
-            urlBuilder.addQuery("code", code);
-        }
-        if (StringUtils.isNotBlank(message)) {
-            urlBuilder.addQuery("message", message);
-        }
-        return urlBuilder.build();
+        return buildErrorPageUrl("/404", code, message);
     }
 
     /**
-     * 获取前端地址下的 500 页面地址. 可以指定 code 和 message.
+     * 前端 /500 页面地址.
      *
      * @param   code
-     *          指定错误码
+     *          错误码
      *
      * @param   message
-     *          指定错误信息
+     *          错误信息
      *
-     * @return 前端地址下的 500 页面地址.
+     * @return 前端 /500 页面地址
      */
     public String getErrorPageUrl(String code, String message) {
-        String url = StringUtils.concat(getRealFrontDomain(), "/500");
-        UrlBuilder urlBuilder = UrlBuilder.of(url);
-        if (StringUtils.isNotBlank(code)) {
-            urlBuilder.addQuery("code", code);
-        }
-        if (StringUtils.isNotBlank(message)) {
-            urlBuilder.addQuery("message", message);
-        }
-        return urlBuilder.build();
+        return buildErrorPageUrl("/500", code, message);
     }
 
+    /**
+     * 拼接前端错误页地址，code、message 为可选查询参数，为空白时不附加.
+     */
+    private String buildErrorPageUrl(String path, String code, String message) {
+        Map<String, Object> query = new LinkedHashMap<>();
+        if (StringUtils.isNotBlank(code)) {
+            query.put("code", code);
+        }
+        if (StringUtils.isNotBlank(message)) {
+            query.put("message", message);
+        }
+        return RestClientSupport.appendQueryParams(StringUtils.concat(getRealFrontDomain(), path), query);
+    }
 
     /**
-     * 重置登录验证模式，去除所有登录额外验证方式.
+     * 重置全局登录验证码与人机验证配置。
      */
     public void resetLoginVerifyMode() {
-        SystemConfigDTO systemConfigDTO = ((SystemConfigService)AopContext.currentProxy()).getSystemConfig();
-        systemConfigDTO.setLoginImgVerify(false);
-        systemConfigDTO.setAdminTwoFactorVerify(false);
-        systemConfigDTO.setLoginVerifySecret("");
-        systemConfigDTO.setLoginVerifyMode(LoginVerifyModeEnum.OFF_MODE);
-        ((SystemConfigService)AopContext.currentProxy()).updateSystemConfig(systemConfigDTO);
+        SystemConfigDTO systemConfigDTO = new SystemConfigDTO();
+        systemConfigDTO.setLoginCaptchaMode(LoginCaptchaModeEnum.OFF);
+        systemConfigDTO.setLoginTurnstileEnable(false);
+        systemConfigDTO.setLoginTurnstileSiteKey("");
+        systemConfigDTO.setLoginTurnstileSecretKey("");
+        updateSystemConfig(systemConfigDTO);
+    }
+
+    /**
+     * 计算会话超时秒数；未传值时使用系统默认值，显式传入无效值时拒绝。
+     * 特殊取值见 {@link SessionConstant}。
+     *
+     * @param   sessionExpireMinutes
+     *          客户端传入的会话有效期（分钟），可为 null
+     *
+     * @return  会话超时时间（秒）
+     */
+    public long calculateSessionTimeoutSeconds(Integer sessionExpireMinutes) {
+        SystemConfigDTO systemConfig = requireSessionConfig();
+        Integer defaultMinutes = systemConfig.getSessionExpireDefault();
+
+        if (sessionExpireMinutes == null) {
+            sessionExpireMinutes = defaultMinutes;
+        }
+
+        List<Integer> allowedOptions = systemConfig.getSessionExpireOptions();
+        if (!allowedOptions.contains(sessionExpireMinutes)) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "不支持的会话有效期: " + sessionExpireMinutes);
+        }
+
+        if (sessionExpireMinutes == SessionConstant.SESSION_NEVER_EXPIRE) {
+            return SessionConstant.SESSION_NEVER_EXPIRE;
+        } else if (sessionExpireMinutes == SessionConstant.SESSION_CURRENT_ONLY) {
+            return SessionConstant.SESSION_CURRENT_ONLY_TIMEOUT_SECONDS;
+        } else {
+            return sessionExpireMinutes * SessionConstant.SECONDS_PER_MINUTE;
+        }
     }
 
 }

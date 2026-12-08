@@ -1,24 +1,20 @@
 package im.zhaojun.zfile.module.storage.oauth2.service;
 
 import cn.hutool.core.codec.Base64;
-import com.alibaba.fastjson2.JSONObject;
+import im.zhaojun.zfile.core.net.rest.config.ProxyConfig;
+import im.zhaojun.zfile.core.net.rest.support.RestClientSupport;
 import im.zhaojun.zfile.core.config.ZFileProperties;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.storage.model.dto.OAuth2TokenDTO;
 import jakarta.annotation.Resource;
-import jakarta.validation.constraints.NotNull;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.*;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
-import org.springframework.web.client.RestTemplate;
 
-import java.io.IOException;
-import java.net.HttpURLConnection;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
-@Slf4j
 @Component
 public class GoogleDriveOAuth2ServiceImpl implements IOAuth2Service {
 
@@ -35,18 +31,20 @@ public class GoogleDriveOAuth2ServiceImpl implements IOAuth2Service {
             redirectUri = zFileProperties.getGd().getRedirectUri();
         }
 
-        String stateStr = "&state=" + Base64.encodeUrlSafe(StringUtils.join("::", clientId, clientSecret, redirectUri));
-
-        return "https://accounts.google.com/o/oauth2/v2/auth?client_id=" + clientId
-                + "&response_type=code&redirect_uri=" + redirectUri
-                + "&scope=" + zFileProperties.getGd().getScope()
-                + "&access_type=offline"
-                + "&prompt=consent"
-                + stateStr;
+        Map<String, Object> query = new LinkedHashMap<>();
+        query.put("client_id", clientId);
+        query.put("response_type", "code");
+        query.put("redirect_uri", redirectUri);
+        query.put("scope", zFileProperties.getGd().getScope());
+        query.put("access_type", "offline");
+        query.put("prompt", "consent");
+        query.put("state", IOAuth2Service.encodeState(clientId, clientSecret, redirectUri));
+        return RestClientSupport.appendQueryParams("https://accounts.google.com/o/oauth2/v2/auth", query);
     }
 
     @Override
-    public OAuth2TokenDTO getTokenByCode(String code, String clientId, String clientSecret, String redirectUri) {
+    public OAuth2TokenDTO getTokenByCode(String code, String clientId, String clientSecret, String redirectUri,
+                                         ProxyConfig proxyConfig) {
         if (StringUtils.isAllEmpty(clientId, clientSecret, redirectUri)) {
             clientId = zFileProperties.getGd().getClientId();
             clientSecret = zFileProperties.getGd().getClientSecret();
@@ -63,34 +61,16 @@ public class GoogleDriveOAuth2ServiceImpl implements IOAuth2Service {
         requestBody.add("redirect_uri", redirectUri);
         requestBody.add("scope", zFileProperties.getGd().getScope());
 
-        HttpEntity<MultiValueMap<String, String>> formEntity = new HttpEntity<>(requestBody, headers);
-
-        ResponseEntity<String> response = new RestTemplate(new NoRedirectClientHttpRequestFactory())
-                                                .exchange(GOOGLE_OAUTH2_URL, HttpMethod.POST, formEntity, String.class);
-
-        String responseBody = response.getBody();
-        if (response.getStatusCode() != HttpStatus.OK) {
-            return OAuth2TokenDTO.fail(clientId, clientSecret, redirectUri, responseBody);
-        }
-
-        JSONObject jsonBody = JSONObject.parseObject(responseBody);
-
-        String accessToken = jsonBody.getString(ACCESS_TOKEN_FIELD_NAME);
-        String refreshToken = jsonBody.getString(REFRESH_TOKEN_FIELD_NAME);
-        Integer expiresIn = jsonBody.getInteger(EXPIRES_IN_FIELD_NAME);
-        return OAuth2TokenDTO.success(clientId, clientSecret, redirectUri, accessToken, refreshToken, responseBody, expiresIn);
-    }
-
-
-    private static class NoRedirectClientHttpRequestFactory extends
-            SimpleClientHttpRequestFactory {
-
-        @Override
-        protected void prepareConnection(@NotNull HttpURLConnection connection,
-                                         @NotNull String httpMethod) throws IOException {
-            super.prepareConnection(connection, httpMethod);
-            connection.setInstanceFollowRedirects(true);
-        }
+        // Google 令牌端点可能重定向，请求必须同时应用出站代理并跟随重定向。
+        return exchangeToken(clientId, clientSecret, redirectUri, () -> RestClientSupport
+                .createHandle(b -> b.proxyConfig(proxyConfig).followRedirects(true))
+                .getRestClient()
+                .method(HttpMethod.POST)
+                .uri(GOOGLE_OAUTH2_URL)
+                .headers(h -> h.addAll(headers))
+                .body(requestBody)
+                .retrieve()
+                .toEntity(String.class));
     }
 
 }

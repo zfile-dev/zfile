@@ -2,17 +2,29 @@ package im.zhaojun.zfile.module.share.service;
 
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
-import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.OrderItem;
+import im.zhaojun.zfile.core.util.json.JsonUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import im.zhaojun.zfile.core.config.ZFileProperties;
+import im.zhaojun.zfile.core.util.ClientIpUtils;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.util.DateUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
-import im.zhaojun.zfile.core.util.ZFileAuthUtil;
+import im.zhaojun.zfile.module.user.util.ZFileAuthUtil;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
+import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
+import im.zhaojun.zfile.module.log.model.enums.AuditLogSceneEnum;
+import im.zhaojun.zfile.module.link.util.LinkKeyUtils;
+import im.zhaojun.zfile.module.link.util.LinkListQuerySupport;
+import im.zhaojun.zfile.module.log.service.AuditLogService;
+import im.zhaojun.zfile.module.share.convert.ShareLinkConvert;
 import im.zhaojun.zfile.module.share.mapper.ShareLinkMapper;
 import im.zhaojun.zfile.module.share.model.dto.ShareEntryDTO;
+import im.zhaojun.zfile.module.share.model.dto.SharePermissionDTO;
+import im.zhaojun.zfile.module.share.model.enums.ShareEntryTypeEnum;
 import im.zhaojun.zfile.module.share.model.entity.ShareLink;
 import im.zhaojun.zfile.module.share.model.request.CreateShareLinkRequest;
 import im.zhaojun.zfile.module.share.model.request.ShareLinkListRequest;
@@ -21,37 +33,39 @@ import im.zhaojun.zfile.module.share.model.result.ShareLinkResult;
 import im.zhaojun.zfile.module.storage.context.StorageSourceContext;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
 import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
+import im.zhaojun.zfile.module.storage.model.enums.FileTypeEnum;
+import im.zhaojun.zfile.module.storage.service.StoragePermissionService;
 import im.zhaojun.zfile.module.storage.service.StorageSourceService;
 import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
 import im.zhaojun.zfile.module.user.model.constant.UserConstant;
 import im.zhaojun.zfile.module.user.model.entity.User;
-import im.zhaojun.zfile.module.user.model.entity.UserStorageSource;
 import im.zhaojun.zfile.module.user.service.UserService;
 import im.zhaojun.zfile.module.user.service.UserStorageSourceService;
-import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.aop.framework.AopContext;
-import org.springframework.beans.BeanUtils;
-import org.springframework.cache.annotation.CacheConfig;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@CacheConfig(cacheNames = "shareLink")
 public class ShareLinkService {
 
     @Resource
+    private ZFileProperties zFileProperties;
+
+    @Resource
+    private DemoShareService demoShareService;
+
+    @Resource
     private ShareLinkMapper shareLinkMapper;
+
+    @Resource
+    private ShareLinkQueryService shareLinkQueryService;
+
+    @Resource
+    private ShareLinkCommandService shareLinkCommandService;
 
     @Resource
     private StorageSourceService storageSourceService;
@@ -65,213 +79,143 @@ public class ShareLinkService {
     @Resource
     private UserService userService;
 
-    /**
-     * 缓冲区刷新阈值（当某个分享链接的访问或下载次数在缓冲区累积达到该值时，触发刷新操作，将数据写入数据库）
-     */
-    private static final int BUFFER_FLUSH_THRESHOLD = 10;
+    @Resource
+    private ShareLinkConvert shareLinkConvert;
 
-    /**
-     * 缓冲区刷新间隔（定时任务每隔多长时间触发一次刷新操作，单位：毫秒）
-     */
-    private static final long BUFFER_FLUSH_INTERVAL_MILLIS = 5000L;
+    @Resource
+    private AuditLogService auditLogService;
 
-    private final ConcurrentMap<String, AtomicInteger> accessCountBuffer = new ConcurrentHashMap<>();
+    @Resource
+    private StoragePermissionService storagePermissionService;
 
-    private final ConcurrentMap<String, AtomicInteger> downloadCountBuffer = new ConcurrentHashMap<>();
+    @Resource
+    private ShareLinkAccessCounterService shareLinkAccessCounterService;
 
-    private ScheduledExecutorService bufferFlushScheduler;
-
-    @PostConstruct
-    public void initBufferFlushScheduler() {
-        bufferFlushScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "share-link-buffer-flusher");
-            thread.setDaemon(true);
-            return thread;
-        });
-        bufferFlushScheduler.scheduleAtFixedRate(this::flushAllBuffersSafely,
-                BUFFER_FLUSH_INTERVAL_MILLIS,
-                BUFFER_FLUSH_INTERVAL_MILLIS,
-                TimeUnit.MILLISECONDS);
-    }
-
-    @PreDestroy
-    public void shutdownBufferFlushScheduler() {
-        if (bufferFlushScheduler != null) {
-            bufferFlushScheduler.shutdown();
-            try {
-                if (!bufferFlushScheduler.awaitTermination(1, TimeUnit.SECONDS)) {
-                    bufferFlushScheduler.shutdownNow();
-                }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                bufferFlushScheduler.shutdownNow();
-            }
-        }
-        flushAllBuffersSafely();
-    }
+    @Resource
+    private SharePermissionService sharePermissionService;
 
     /**
      * 获取指定分享链接
      */
-    @Cacheable(key = "'shareKey:' + #shareKey", condition = "#shareKey != null", unless = "#result == null")
     public ShareLink getByShareKey(String shareKey) {
-        return shareLinkMapper.getByShareKey(shareKey);
+        return shareLinkQueryService.getByShareKey(shareKey);
     }
 
     /**
      * 删除分享链接
      */
-    @CacheEvict(key = "'shareKey:' + #shareKey")
     public void deleteShareLink(String shareKey) {
-        ShareLink shareLink = ((ShareLinkService) AopContext.currentProxy()).getByShareKey(shareKey);
-        if (shareLink == null) {
-            throw new BizException(ErrorCode.BIZ_SHARE_LINK_NOT_EXIST);
-        }
-        Integer currentUserId = ZFileAuthUtil.getCurrentUserId();
-        boolean currentIsAdmin = Objects.equals(UserConstant.ADMIN_ID, currentUserId);
-        boolean deleteIsCurrentUser = Objects.equals(shareLink.getUserId(), currentUserId);
-        if (!deleteIsCurrentUser && !currentIsAdmin) {
-            throw new BizException(ErrorCode.BIZ_STORAGE_SOURCE_ILLEGAL_OPERATION);
-        }
-        shareLinkMapper.deleteById(shareLink.getId());
+        shareLinkCommandService.deleteShareLink(shareKey);
+    }
+
+    /**
+     * 管理员批量删除分享链接。
+     *
+     * @param   shareKeys
+     *          分享 key 集合
+     */
+    public void deleteBatchByShareKeys(List<String> shareKeys) {
+        shareLinkCommandService.deleteBatchByShareKeys(shareKeys);
     }
 
     /**
      * 删除过期的分享链接
      */
-    @CacheEvict(allEntries = true)
     public int deleteExpiredLinks() {
-        return shareLinkMapper.deleteExpiredLinks(new Date());
+        return shareLinkCommandService.deleteExpiredLinks();
     }
 
     /**
      * 删除指定用户的过期分享链接
      */
-    @CacheEvict(allEntries = true)
     public int deleteExpiredLinksByUserId(Integer userId) {
-        if (userId == null) {
-            return 0;
-        }
-        return shareLinkMapper.deleteExpiredLinksByUserId(userId, new Date());
+        return shareLinkCommandService.deleteExpiredLinksByUserId(userId);
     }
 
     /**
-     * 更新分享访问次数（先累加到缓冲区，满足条件后统一写入数据库）
+     * 清空指定用户的全部分享链接（不限是否过期）
+     */
+    public int deleteAllLinksByUserId(Integer userId) {
+        return shareLinkCommandService.deleteAllLinksByUserId(userId);
+    }
+
+    /**
+     * 清空全站全部分享链接
+     */
+    public int deleteAllLinks() {
+        return shareLinkCommandService.deleteAllLinks();
+    }
+
+    /**
+     * 更新分享访问次数，缓冲规则见 {@link ShareLinkAccessCounterService}
      */
     public void incrementAccessCount(String shareKey) {
-        bufferIncrement(shareKey, accessCountBuffer,
-                (key, delta) -> shareLinkMapper.incrementAccessCount(key, delta), "访问");
+        shareLinkAccessCounterService.incrementAccessCount(shareKey);
     }
 
     /**
-     * 更新分享下载次数（先累加到缓冲区，满足条件后统一写入数据库）
+     * 更新分享下载次数，缓冲规则见 {@link ShareLinkAccessCounterService}
      */
     public void incrementDownloadCount(String shareKey) {
-        bufferIncrement(shareKey, downloadCountBuffer,
-                (key, delta) -> shareLinkMapper.incrementDownloadCount(key, delta), "下载");
+        shareLinkAccessCounterService.incrementDownloadCount(shareKey);
     }
-
-    private void bufferIncrement(String shareKey,
-                                  ConcurrentMap<String, AtomicInteger> buffer,
-                                  BiConsumer<String, Integer> flusher,
-                                  String metricType) {
-        if (StrUtil.isBlank(shareKey)) {
-            return;
-        }
-        AtomicInteger counter = buffer.computeIfAbsent(shareKey, key -> new AtomicInteger());
-        int current = counter.incrementAndGet();
-        if (current >= BUFFER_FLUSH_THRESHOLD) {
-            drainSingleEntry(shareKey, buffer, counter, flusher, metricType);
-        }
-    }
-
-    private void flushAllBuffersSafely() {
-        try {
-            flushBuffer(accessCountBuffer,
-                    (key, delta) -> shareLinkMapper.incrementAccessCount(key, delta), "访问");
-            flushBuffer(downloadCountBuffer,
-                    (key, delta) -> shareLinkMapper.incrementDownloadCount(key, delta), "下载");
-        } catch (Exception ex) {
-            log.warn("刷新分享链接访问/下载次数缓冲区失败", ex);
-        }
-    }
-
-    private void flushBuffer(ConcurrentMap<String, AtomicInteger> buffer,
-                              BiConsumer<String, Integer> flusher,
-                              String metricType) {
-        for (Map.Entry<String, AtomicInteger> entry : buffer.entrySet()) {
-            drainSingleEntry(entry.getKey(), buffer, entry.getValue(), flusher, metricType);
-        }
-    }
-
-    private void drainSingleEntry(String shareKey,
-                                  ConcurrentMap<String, AtomicInteger> buffer,
-                                  AtomicInteger counter,
-                                  BiConsumer<String, Integer> flusher,
-                                  String metricType) {
-        int delta = counter.getAndSet(0);
-        if (delta <= 0) {
-            return;
-        }
-        try {
-            flusher.accept(shareKey, delta);
-            if (log.isDebugEnabled()) {
-                log.debug("刷新分享链接 {} 的{}次数增量 {}", shareKey, metricType, delta);
-            }
-        } catch (Exception ex) {
-            counter.addAndGet(delta);
-            log.warn("刷新分享链接 {} 的{}增量 {} 失败", shareKey, metricType, delta, ex);
-        } finally {
-            if (counter.get() == 0) {
-                buffer.remove(shareKey, counter);
-            }
-        }
-    }
-
-    // ======================== 业务方法 ========================
 
     /**
      * 创建分享链接
      */
     public CreateShareLinkResult createShareLink(CreateShareLinkRequest request) {
-        // 生成或验证分享 key
         String shareKey = generateOrValidateShareKey(request.getShareKey(), request.getStorageKey());
-
-        // 校验请求参数并获取文件服务
         AbstractBaseFileService<?> fileService = validateAndGetFileService(request);
 
-        // 获取当前用户基础路径，存储分享路径，避免用户路径变更后分享链接失效的问题
-        String absoluteSharePath = StringUtils.concat(fileService.getCurrentUserBasePath(), request.getSharePath());
+        if (zFileProperties.isDemoSite()) {
+            demoShareService.validate(request);
+        }
+        String sharePath = StringUtils.concat(fileService.getCurrentUserBasePath(), request.getSharePath());
+        for (ShareEntryDTO entry : request.getShareEntries()) {
+            storagePermissionService.checkFilePath(fileService.getStorageId(),
+                    StringUtils.concat(sharePath, entry.getName().trim()),
+                    entry.getType() == ShareEntryTypeEnum.FOLDER ? FileTypeEnum.FOLDER : FileTypeEnum.FILE);
+        }
 
-        // 构建分享链接对象
-        ShareLink shareLink = new ShareLink();
-        shareLink.setShareKey(shareKey);
-        shareLink.setPassword(request.getPassword());
-        shareLink.setExpireDate(request.getExpireDate());
-        shareLink.setStorageKey(request.getStorageKey());
-        shareLink.setSharePath(absoluteSharePath);  // 存储绝对路径
         List<ShareEntryDTO> normalizedEntries = request.getShareEntries().stream()
                 .map(entry -> {
                     ShareEntryDTO dto = new ShareEntryDTO();
-                    String name = entry.getName() == null ? null : entry.getName().trim();
+                    String name = entry.getName().trim();
                     dto.setName(name);
                     dto.setType(entry.getType());
                     return dto;
                 })
                 .collect(Collectors.toList());
+        // 只分享一个文件夹时以该文件夹为分享根目录、不保存条目，访问者打开分享直接看到文件夹内容
+        if (normalizedEntries.size() == 1 && normalizedEntries.getFirst().getType() == ShareEntryTypeEnum.FOLDER) {
+            sharePath = StringUtils.concat(sharePath, normalizedEntries.getFirst().getName());
+            normalizedEntries = List.of();
+        }
 
-        shareLink.setShareItem(JSON.toJSONString(normalizedEntries));
+        ShareLink shareLink = new ShareLink();
+        shareLink.setShareKey(shareKey);
+        shareLink.setPassword(request.getPassword());
+        shareLink.setExpireDate(request.getExpireDate());
+        shareLink.setStorageKey(request.getStorageKey());
+        // 存储含用户基础路径的绝对路径，避免用户基础路径变更后分享链接失效
+        shareLink.setSharePath(sharePath);
+        shareLink.setShareItem(JsonUtil.toJson(normalizedEntries));
+        Integer currentUserId = ZFileAuthUtil.getCurrentUserId();
         shareLink.setShareType(request.getShareType());
-        shareLink.setUserId(ZFileAuthUtil.getCurrentUserId());
+        shareLink.setUserId(currentUserId);
         shareLink.setCreateDate(new Date());
+        shareLink.setIgnoreFolderPassword(resolveIgnoreFolderPasswordFlag(request));
+        SharePermissionService.apply(shareLink, sharePermissionService.resolveForCreate(
+                currentUserId, fileService.getStorageId(), request.getPermission()));
 
-        // 保存到数据库
-        shareLinkMapper.insert(shareLink);
+        if (zFileProperties.isDemoSite()) {
+            demoShareService.insert(shareLink, ClientIpUtils.getRequiredClientIp());
+        } else {
+            shareLinkMapper.insert(shareLink);
+        }
 
-        // 构建返回结果
         CreateShareLinkResult result = new CreateShareLinkResult();
         result.setShareKey(shareKey);
-        result.setFullShareUrl(StringUtils.removeDuplicateSlashes(systemConfigService.getAxiosFromDomainOrSetting() + "/share/" + shareKey));
         return result;
     }
 
@@ -279,7 +223,7 @@ public class ShareLinkService {
      * 根据分享 key 获取分享信息
      */
     public ShareLinkResult getShareLinkInfo(String shareKey) {
-        ShareLink shareLink = getValidShareLink(shareKey);
+        ShareLink shareLink = getVisitableShareLink(shareKey);
         return buildShareLinkResult(shareLink, false);
     }
 
@@ -287,14 +231,39 @@ public class ShareLinkService {
      * 验证分享密码
      */
     public boolean verifyPassword(String shareKey, String password) {
-        ShareLink shareLink = getValidShareLink(shareKey);
-
-        // 如果没有设置密码，则验证通过
-        if (StrUtil.isBlank(shareLink.getPassword())) {
-            return true;
+        ShareLink shareLink = getVisitableShareLink(shareKey);
+        boolean result = passwordMatches(shareLink, password);
+        if (!result) {
+            recordSharePasswordVerifyFail(shareKey, null, AuditLogSceneEnum.VERIFY);
         }
+        return result;
+    }
 
-        return Objects.equals(shareLink.getPassword(), password);
+    /**
+     * 判断输入是否满足分享密码：分享未设置密码时任何输入都通过，设置了密码时输入必须与之完全相同。
+     *
+     * @param   shareLink
+     *          分享链接
+     *
+     * @param   password
+     *          输入的密码
+     *
+     * @return  是否通过
+     */
+    static boolean passwordMatches(ShareLink shareLink, String password) {
+        return StrUtil.isBlank(shareLink.getPassword()) || Objects.equals(shareLink.getPassword(), password);
+    }
+
+    void recordSharePasswordVerifyFail(String shareKey, String path, AuditLogSceneEnum scene) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("shareKey", shareKey);
+        if (StrUtil.isNotBlank(path)) {
+            detail.put("path", path);
+        }
+        detail.put("scene", scene.getValue());
+        detail.put("reason", ErrorCode.BIZ_SHARE_PASSWORD_ERROR.getMessage());
+        auditLogService.fail(AuditLogActionEnum.SHARE_PASSWORD_VERIFY_FAIL, "SHARE", shareKey, shareKey,
+                "分享密码校验失败", detail);
     }
 
     /**
@@ -304,19 +273,35 @@ public class ShareLinkService {
      * @return 分享链接
      */
     public ShareLink getValidShareLink(String shareKey) {
-        ShareLink shareLink = ((ShareLinkService) AopContext.currentProxy()).getByShareKey(shareKey);
+        ShareLink shareLink = getByShareKey(shareKey);
         if (shareLink == null) {
             throw new BizException(ErrorCode.BIZ_SHARE_LINK_NOT_EXIST);
         }
 
-        // 检查是否过期
-        if (isExpired(shareLink)) {
+        if (DateUtils.isExpired(shareLink.getExpireDate())) {
             throw new BizException(ErrorCode.BIZ_SHARE_LINK_EXPIRED);
         }
 
         return shareLink;
     }
 
+    /**
+     * 获取访客可访问的有效分享链接。系统关闭分享匿名访问时，未登录访客先收到
+     * {@link ErrorCode#BIZ_SHARE_LOGIN_REQUIRED}，不暴露分享是否存在或已过期；
+     * 下载接口只校验签名，不经过此方法，以便 OnlyOffice 等服务端和媒体标签直接读取文件。
+     *
+     * @param   shareKey
+     *          分享链接 key
+     *
+     * @return  分享链接
+     */
+    public ShareLink getVisitableShareLink(String shareKey) {
+        if (Boolean.FALSE.equals(systemConfigService.getSystemConfig().getShareAllowAnonymous())
+                && UserConstant.isAnonymousUserId(ZFileAuthUtil.getCurrentUserId())) {
+            throw new BizException(ErrorCode.BIZ_SHARE_LOGIN_REQUIRED);
+        }
+        return getValidShareLink(shareKey);
+    }
 
     /**
      * 获取用户创建的分享列表（分页）
@@ -336,8 +321,10 @@ public class ShareLinkService {
         LambdaQueryWrapper<ShareLink> queryWrapper = buildShareListQueryWrapper(request);
         queryWrapper.eq(ShareLink::getUserId, currentUserId);
 
-        Page<ShareLink> page = shareLinkMapper.selectPage(new Page<ShareLink>(request.getPage(), request.getLimit()).addOrder(request.getOrderItem()), queryWrapper);
-        return buildShareResultPage(page, false);
+        Page<ShareLink> page = shareLinkMapper.selectPage(
+                new Page<ShareLink>(request.getPage(), request.getLimit()).addOrder(OrderItem.desc("create_date")),
+                queryWrapper);
+        return buildShareResultPage(page, false, true);
     }
 
     /**
@@ -346,9 +333,52 @@ public class ShareLinkService {
     public Page<ShareLinkResult> getAdminShareList(ShareLinkListRequest request) {
         request.handleDefaultValue();
 
+        LambdaQueryWrapper<ShareLink> queryWrapper = buildAdminShareListQueryWrapper(request);
+        Page<ShareLink> page = shareLinkMapper.selectPage(
+                new Page<>(request.getPage(), request.getLimit()),
+                queryWrapper);
+        return buildShareResultPage(page, true, true);
+    }
+
+    /**
+     * 管理员导出全部分享列表。
+     *
+     * @param   request
+     *          分享列表查询条件
+     * @return  分享导出结果列表
+     */
+    public List<ShareLinkResult> getAdminShareExportList(ShareLinkListRequest request) {
+        request.handleDefaultValue();
+
+        LambdaQueryWrapper<ShareLink> queryWrapper = buildAdminShareListQueryWrapper(request);
+        return buildShareResults(shareLinkMapper.selectList(queryWrapper), true, true);
+    }
+
+    /**
+     * 当前用户导出自己创建的分享列表。
+     *
+     * @param   request
+     *          分享列表查询条件
+     * @return  分享导出结果列表，未登录时返回空列表；不暴露分享密码
+     */
+    public List<ShareLinkResult> getUserShareExportList(ShareLinkListRequest request) {
+        request.handleDefaultValue();
+
+        Integer currentUserId = ZFileAuthUtil.getCurrentUserId();
+        if (currentUserId == null) {
+            return Collections.emptyList();
+        }
+
         LambdaQueryWrapper<ShareLink> queryWrapper = buildShareListQueryWrapper(request);
-        Page<ShareLink> page = shareLinkMapper.selectPage(new Page<ShareLink>(request.getPage(), request.getLimit()).addOrder(request.getOrderItem()), queryWrapper);
-        return buildShareResultPage(page, true);
+        queryWrapper.eq(ShareLink::getUserId, currentUserId);
+        queryWrapper.orderByDesc(ShareLink::getCreateDate);
+        return buildShareResults(shareLinkMapper.selectList(queryWrapper), false, false);
+    }
+
+    private LambdaQueryWrapper<ShareLink> buildAdminShareListQueryWrapper(ShareLinkListRequest request) {
+        LambdaQueryWrapper<ShareLink> queryWrapper = buildShareListQueryWrapper(request);
+        LinkListQuerySupport.applyUserFilter(queryWrapper, ShareLink::getUserId, request.getUserId(), request.getUserKeyword());
+        return queryWrapper.orderByDesc(ShareLink::getCreateDate, ShareLink::getId);
     }
 
     private LambdaQueryWrapper<ShareLink> buildShareListQueryWrapper(ShareLinkListRequest request) {
@@ -365,54 +395,41 @@ public class ShareLinkService {
                     .or().like(ShareLink::getSharePath, keyword));
         }
 
-        String status = StrUtil.blankToDefault(request.getStatus(), "all").toLowerCase(Locale.ROOT);
-        Date now = new Date();
-        switch (status) {
-            case "expired" -> {
-                queryWrapper.isNotNull(ShareLink::getExpireDate);
-                queryWrapper.le(ShareLink::getExpireDate, now);
-            }
-            case "active" -> queryWrapper.and(wrapper -> wrapper.isNull(ShareLink::getExpireDate)
-                    .or().gt(ShareLink::getExpireDate, now));
-            default -> {
-                // all, do nothing
-            }
-        }
+        LinkListQuerySupport.applyStatus(queryWrapper, request.getStatus(), ShareLink::getExpireDate, new Date());
+        LinkListQuerySupport.applyCreateDateRange(queryWrapper, ShareLink::getCreateDate,
+                request.getCreateDateStart(), request.getCreateDateEnd());
 
-        if (request.getCreateDateStart() != null) {
-            queryWrapper.ge(ShareLink::getCreateDate, request.getCreateDateStart());
-        }
-        if (request.getCreateDateEnd() != null) {
-            queryWrapper.le(ShareLink::getCreateDate, request.getCreateDateEnd());
+        switch (request.getIgnoreFolderPassword()) {
+            case "all" -> {
+            }
+            case "yes" -> queryWrapper.eq(ShareLink::getIgnoreFolderPassword, true);
+            case "no" -> queryWrapper.and(wrapper -> wrapper.eq(ShareLink::getIgnoreFolderPassword, false)
+                    .or().isNull(ShareLink::getIgnoreFolderPassword));
+            default -> throw new BizException(ErrorCode.BIZ_BAD_REQUEST,
+                    "不支持的忽略文件夹密码筛选值: " + request.getIgnoreFolderPassword());
         }
 
         return queryWrapper;
     }
 
-    private Page<ShareLinkResult> buildShareResultPage(Page<ShareLink> page, boolean includeUserInfo) {
+    private Page<ShareLinkResult> buildShareResultPage(Page<ShareLink> page,
+                                                        boolean includeUserInfo,
+                                                        boolean includeSensitive) {
         Page<ShareLinkResult> resultPage = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
-        List<ShareLink> shareLinks = page.getRecords();
+        resultPage.setRecords(buildShareResults(page.getRecords(), includeUserInfo, includeSensitive));
+        return resultPage;
+    }
 
-        Map<Integer, User> userMap;
-        if (includeUserInfo && !shareLinks.isEmpty()) {
-            userMap = new HashMap<>();
-            shareLinks.stream()
-                    .map(ShareLink::getUserId)
-                    .filter(Objects::nonNull)
-                    .distinct()
-                    .forEach(userId -> {
-                        User user = userService.getById(userId);
-                        if (user != null) {
-                            userMap.put(userId, user);
-                        }
-                    });
-        } else {
-            userMap = Collections.emptyMap();
-        }
+    private List<ShareLinkResult> buildShareResults(List<ShareLink> shareLinks,
+                                                    boolean includeUserInfo,
+                                                    boolean includeSensitive) {
+        Map<Integer, User> userMap = includeUserInfo
+                ? userService.mapByIds(shareLinks.stream().map(ShareLink::getUserId).toList())
+                : Collections.emptyMap();
 
         List<ShareLinkResult> records = shareLinks.stream()
                 .map(item -> {
-                    ShareLinkResult result = buildShareLinkResult(item, true);
+                    ShareLinkResult result = buildShareLinkResult(item, includeSensitive);
                     if (includeUserInfo) {
                         result.setUserId(item.getUserId());
                         User user = userMap.get(item.getUserId());
@@ -425,21 +442,9 @@ public class ShareLinkService {
                 })
                 .collect(Collectors.toList());
 
-        resultPage.setRecords(records);
-        return resultPage;
+        return records;
     }
 
-
-
-    /**
-     * 判断分享链接是否过期
-     */
-    private boolean isExpired(ShareLink shareLink) {
-        if (shareLink.getExpireDate() == null) {
-            return false;
-        }
-        return new Date().after(shareLink.getExpireDate());
-    }
 
     /**
      * 构建分享链接结果
@@ -448,19 +453,15 @@ public class ShareLinkService {
      * @return 分享链接结果
      */
     private ShareLinkResult buildShareLinkResult(ShareLink shareLink, boolean includeSensitive) {
-        ShareLinkResult result = new ShareLinkResult();
-        BeanUtils.copyProperties(shareLink, result);
+        ShareLinkResult result = shareLinkConvert.toShareLinkResult(shareLink);
 
-        if (includeSensitive) {
-            result.setPassword(shareLink.getPassword());
-        } else {
+        if (!includeSensitive || zFileProperties.isDemoSite()) {
             result.setPassword(null);
         }
 
-        // 解析分享条目
         if (StrUtil.isNotBlank(shareLink.getShareItem())) {
             try {
-                List<ShareEntryDTO> shareEntries = JSON.parseArray(shareLink.getShareItem(), ShareEntryDTO.class);
+                List<ShareEntryDTO> shareEntries = JsonUtil.parseArray(shareLink.getShareItem(), ShareEntryDTO.class);
                 result.setShareEntries(shareEntries == null ? List.of() : shareEntries);
             } catch (Exception e) {
                 result.setShareEntries(List.of());
@@ -470,7 +471,8 @@ public class ShareLinkService {
         }
 
         result.setNeedPassword(StrUtil.isNotBlank(shareLink.getPassword()));
-        result.setExpired(isExpired(shareLink));
+        result.setExpired(DateUtils.isExpired(shareLink.getExpireDate()));
+        result.setPermission(SharePermissionService.of(shareLink));
 
         if (StrUtil.isNotBlank(shareLink.getStorageKey())) {
             StorageSource storageSource = storageSourceService.findByStorageKey(shareLink.getStorageKey());
@@ -492,18 +494,15 @@ public class ShareLinkService {
     private AbstractBaseFileService<?> validateAndGetFileService(CreateShareLinkRequest request) {
         String storageKey = request.getStorageKey();
 
-        // 验证存储源是否存在
         if (!storageSourceService.existByStorageKey(storageKey)) {
             throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
         }
 
-        // 获取文件服务实例
         AbstractBaseFileService<?> fileService = StorageSourceContext.getByStorageKey(storageKey);
         if (fileService == null) {
             throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
         }
 
-        // 验证过期时间是否合法
         if (request.getExpireDate() != null && request.getExpireDate().before(new Date())) {
             throw new BizException(ErrorCode.BIZ_SHARE_LINK_EXPIRY_MUST_BE_FUTURE);
         }
@@ -518,12 +517,10 @@ public class ShareLinkService {
      * @return 有效的分享 key
      */
     private String generateOrValidateShareKey(String customShareKey, String storageKey) {
-        // 如果提供了自定义 key，则验证是否可用
         if (StrUtil.isNotBlank(customShareKey)) {
             return validateCustomShareKey(customShareKey, storageKey);
         }
 
-        // 如果没有提供自定义 key，则自动生成
         return generateShareKey();
     }
 
@@ -537,17 +534,16 @@ public class ShareLinkService {
     private String validateCustomShareKey(String customShareKey, String storageKey) {
         // 检查用户是否有使用自定义分享 key 的权限
         Integer storageId = storageSourceService.findIdByKey(storageKey);
-        if (!hasCustomKeyPermission(storageId)) {
+        if (!userStorageSourceService.hasCurrentUserEnabledStorageOperatorPermission(
+                storageId, FileOperatorTypeEnum.CUSTOM_SHARE_KEY)) {
             throw new BizException(ErrorCode.NO_CUSTOM_SHARE_LINK_KEY_PERMISSION);
         }
 
-        // 验证格式：只能包含字母、数字、下划线和短横线，长度 3-8
-        if (!customShareKey.matches("^[a-zA-Z0-9_-]{3,8}$")) {
+        if (!LinkKeyUtils.isValidCustomKey(customShareKey)) {
             throw new BizException(ErrorCode.BIZ_CUSTOM_SHARE_LINK_KEY_FORMAT_ILLEGAL);
         }
 
-        // 验证是否已存在
-        if (((ShareLinkService) AopContext.currentProxy()).getByShareKey(customShareKey) != null) {
+        if (getByShareKey(customShareKey) != null) {
             throw new BizException(ErrorCode.BIZ_SHARE_LINK_KEY_ALREADY_EXIST);
         }
 
@@ -560,29 +556,78 @@ public class ShareLinkService {
     private String generateShareKey() {
         String shareKey;
         do {
-            shareKey = IdUtil.randomUUID().replace("-", "").substring(0, 8);
-        } while (((ShareLinkService) AopContext.currentProxy()).getByShareKey(shareKey) != null);
+            shareKey = IdUtil.simpleUUID().substring(0, 8);
+        } while (getByShareKey(shareKey) != null);
         return shareKey;
     }
 
     /**
-     * 检查用户是否有使用自定义分享 key 的权限
-     *
-     * @param storageId 存储源 ID
-     * @return 是否有权限
+     * 解析新建分享的「忽略文件夹密码」标记：请求未勾选、缺少用户或存储源、或当前用户没有
+     * IGNORE_SHARE_FOLDER_PASSWORD 权限时按 false 处理并记录警告，不中断分享创建。
      */
-    private boolean hasCustomKeyPermission(Integer storageId) {
-        Integer currentUserId = ZFileAuthUtil.getCurrentUserId();
-        if (currentUserId == null) {
+    private boolean resolveIgnoreFolderPasswordFlag(CreateShareLinkRequest request) {
+        if (!Boolean.TRUE.equals(request.getIgnoreFolderPassword())) {
             return false;
         }
 
-        UserStorageSource userStorageSource = userStorageSourceService.getByUserIdAndStorageId(currentUserId, storageId);
-        if (userStorageSource == null || !Boolean.TRUE.equals(userStorageSource.getEnable())) {
+        Integer userId = ZFileAuthUtil.getCurrentUserId();
+        Integer storageId = storageSourceService.findIdByKey(request.getStorageKey());
+        if (userId == null || storageId == null) {
+            log.warn("创建分享请求忽略文件夹密码但缺少用户或存储源, userId: {}, storageKey: {}",
+                    userId, request.getStorageKey());
             return false;
         }
 
-        return userStorageSource.getPermissions().contains(FileOperatorTypeEnum.CUSTOM_SHARE_KEY.getValue());
+        boolean hasPermission = userStorageSourceService.hasUserStorageOperatorPermission(
+                userId, storageId, FileOperatorTypeEnum.IGNORE_SHARE_FOLDER_PASSWORD);
+        if (!hasPermission) {
+            log.warn("用户无权限创建忽略文件夹密码的分享, userId: {}, storageId: {}, storageKey: {}",
+                    userId, storageId, request.getStorageKey());
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * 管理员更新分享是否忽略文件夹密码.
+     *
+     * @param   shareKey
+     *          分享 key
+     *
+     * @param   ignoreFolderPassword
+     *          目标值；null 等价于 false
+     */
+    public void updateIgnoreFolderPassword(String shareKey, Boolean ignoreFolderPassword) {
+        shareLinkCommandService.updateIgnoreFolderPassword(shareKey, ignoreFolderPassword);
+    }
+
+    /**
+     * 管理员更新分享权限，规则见 {@link ShareLinkCommandService#updatePermission}。
+     *
+     * @param   shareKey
+     *          分享 key
+     *
+     * @param   permission
+     *          目标分享权限
+     */
+    public void updatePermission(String shareKey, SharePermissionDTO permission) {
+        shareLinkCommandService.updatePermission(shareKey, permission);
+    }
+
+    /**
+     * 管理员批量更新分享权限，规则见 {@link ShareLinkCommandService#batchUpdatePermission}。
+     *
+     * @param   shareKeys
+     *          分享 key 集合
+     *
+     * @param   permission
+     *          目标分享权限
+     *
+     * @return  更新数量
+     */
+    public int batchUpdatePermission(List<String> shareKeys, SharePermissionDTO permission) {
+        return shareLinkCommandService.batchUpdatePermission(shareKeys, permission);
     }
 
 }

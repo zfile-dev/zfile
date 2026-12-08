@@ -16,97 +16,108 @@ import java.util.List;
 @Data
 public class StorageSourceParamDef {
 
-	/**
-	 * 字段显示排序值, 值越小, 越靠前.
-	 */
-	private int order;
+    /**
+     * 字段显示排序值, 值越小, 越靠前.
+     */
+    private int order;
 
-	/**
-	 * 参数 key
-	 */
-	private String key;
+    /**
+     * 参数分组 key
+     */
+    private String group;
 
-	/**
-	 * 参数名称
-	 */
-	private String name;
+    /**
+     * 参数二级分组 key
+     */
+    private String subGroup;
 
-	/**
-	 * 参数描述
-	 */
-	private String description;
+    /**
+     * 参数二级分组名称
+     */
+    private String subGroupName;
 
-	/**
-	 * 是否必填
-	 */
-	private boolean required;
+    /**
+     * 参数 key
+     */
+    private String key;
 
-	/**
-	 * 默认值
-	 */
-	private String defaultValue;
+    /**
+     * 参数名称
+     */
+    private String name;
 
-	/**
-	 * 链接地址
-	 */
-	private String link;
+    /**
+     * 参数描述
+     */
+    private String description;
 
-	/**
-	 * 链接名称
-	 */
-	private String linkName;
+    /**
+     * 是否必填
+     */
+    private boolean required;
 
-	/**
-	 * 是否是 pro 功能
-	 */
-	private boolean pro;
+    /**
+     * 默认值
+     */
+    private String defaultValue;
 
-	/**
-	 * 字段类型, 默认为 input, 可选值为: input, select, switch.
-	 */
-	private StorageParamTypeEnum type;
+    /**
+     * 链接地址
+     */
+    private String link;
 
-	/**
-	 * 当 {@link #type} 为 select 时, 选项的值.
-	 */
-	private List<Options> options;
+    /**
+     * 链接名称
+     */
+    private String linkName;
 
-	/**
-	 * 当 {@link #type} 为 select 时, 是否允许用户创建选项.
-	 */
-	private boolean optionAllowCreate;
+    /**
+     * 字段类型, 默认为 input, 可选值为: input, select, switch.
+     */
+    private StorageParamTypeEnum type;
 
-	/**
-	 * 判断条件表达式，表达式结果为 true 时才显示该字段
-	 */
-	private String condition;
+    /**
+     * 当 {@link #type} 为 select 时, 选项的值.
+     */
+    private List<Options> options;
 
-	/**
-	 * 是否隐藏该字段, 默认为 false.
-	 */
-	private boolean hidden;
+    /**
+     * 当 {@link #type} 为 select 时, 是否允许用户创建选项.
+     */
+    private boolean optionAllowCreate;
 
-	@Getter
-	public static class Options {
+    /**
+     * 判断条件表达式，表达式结果为 true 时才显示该字段
+     */
+    private String condition;
 
-		private final String label;
+    /**
+     * 是否隐藏该字段, 默认为 false.
+     */
+    private boolean hidden;
 
-		private final String value;
+    @Getter
+    public static class Options {
 
-		public Options(String value) {
-			this.label = value;
-			this.value = value;
-		}
+        private final String label;
 
-		public Options(String label, String value) {
-			this.label = label;
-			this.value = value;
-		}
-		public Options(StorageParamSelectOption storageParamSelectOption) {
-			this.value = storageParamSelectOption.value();
-			this.label = StringUtils.firstNonNull(storageParamSelectOption.label(), storageParamSelectOption.value());
-		}
+        private final String value;
 
-	}
+        public Options(String value) {
+            this.label = value;
+            this.value = value;
+        }
+
+        public Options(String label, String value) {
+            this.label = label;
+            this.value = value;
+        }
+
+        public Options(StorageParamSelectOption storageParamSelectOption) {
+            this.value = storageParamSelectOption.value();
+            this.label = StringUtils.firstNonNull(storageParamSelectOption.label(), storageParamSelectOption.value());
+        }
+
+    }
 
 }

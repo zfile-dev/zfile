@@ -34,15 +34,4 @@ public interface SystemConfigMapper extends BaseMapper<SystemConfig> {
      */
     SystemConfig findByName(@Param("name")String name);
 
-
-    /**
-     * 批量保存系统设置
-     *
-     * @param   list
-     *          系统设置列表
-     *
-     * @return  保存记录数
-     */
-    int saveAll(@Param("list")List<SystemConfig> list);
-
 }

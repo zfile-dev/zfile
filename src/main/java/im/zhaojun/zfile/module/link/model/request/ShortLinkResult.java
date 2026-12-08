@@ -15,35 +15,50 @@ import java.util.Date;
 @Data
 public class ShortLinkResult {
 
-	@Schema(title = "短链 id", example = "1")
-	private Integer id;
+    @Schema(title = "短链 id", example = "1")
+    private Integer id;
 
-	@Schema(title = "存储源名称", example = "我的本地存储")
-	private String storageName;
+    @Schema(title = "存储源名称", example = "我的本地存储")
+    private String storageName;
 
-	@Schema(title = "存储源类型")
-	private StorageTypeEnum storageType;
+    @Schema(title = "存储源类型")
+    private StorageTypeEnum storageType;
 
-	@JsonIgnore
-	private String storageTypeStr;
+    @Schema(title = "存储源 key")
+    private String storageKey;
 
-	public String getStorageTypeStr() {
-		return storageType.getDescription();
-	}
+    @JsonIgnore
+    private String storageTypeStr;
 
-	@Schema(title = "短链 key", example = "voldd3")
-	private String shortKey;
+    public String getStorageTypeStr() {
+        return storageType == null ? null : storageType.getDescription();
+    }
 
-	@Schema(title = "文件 url", example = "/directlink/1/test02.png")
-	private String url;
+    @Schema(title = "短链 key", example = "voldd3")
+    private String shortKey;
 
-	@Schema(title = "创建时间", example = "2021-11-22 10:05")
-	private Date createDate;
+    @Schema(title = "文件 url", example = "/directlink/1/test02.png")
+    private String url;
 
-	@Schema(title = "过期时间", example = "2021-11-23 10:05")
-	private Date expireDate;
+    @Schema(title = "创建时间", example = "2021-11-22 10:05")
+    private Date createDate;
 
-	@Schema(title="短链地址")
-	private String shortLink;
+    @Schema(title = "过期时间", example = "2021-11-23 10:05")
+    private Date expireDate;
+
+    @Schema(title = "是否已过期")
+    private Boolean expired;
+
+    @Schema(title = "创建用户 ID", example = "1")
+    private Integer userId;
+
+    @Schema(title = "创建用户名")
+    private String username;
+
+    @Schema(title = "创建用户昵称")
+    private String nickname;
+
+    @Schema(title="短链地址")
+    private String shortLink;
 
 }

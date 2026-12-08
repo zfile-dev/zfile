@@ -2,24 +2,22 @@ package im.zhaojun.zfile.module.storage.service.impl;
 
 import cn.hutool.cache.Cache;
 import cn.hutool.cache.CacheUtil;
-import cn.hutool.http.HttpRequest;
-import cn.hutool.http.HttpResponse;
-import cn.hutool.http.HttpUtil;
-import cn.hutool.http.Method;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
-import com.google.common.util.concurrent.RateLimiter;
-import im.zhaojun.zfile.module.storage.controller.helper.Open115UploadUtils;
+import cn.hutool.crypto.digest.DigestUtil;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.exception.core.SystemException;
 import im.zhaojun.zfile.core.exception.status.NotFoundAccessException;
-import im.zhaojun.zfile.core.util.FileSizeConverter;
+import im.zhaojun.zfile.core.net.rest.support.RestClientSupport;
 import im.zhaojun.zfile.core.util.FileUtils;
 import im.zhaojun.zfile.core.util.RequestHolder;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.storage.constant.StorageConfigConstant;
+import im.zhaojun.zfile.module.storage.context.StorageContextFlag;
+import im.zhaojun.zfile.module.storage.controller.helper.Open115UploadUtils;
 import im.zhaojun.zfile.module.storage.controller.proxy.Open115UrlController;
+import im.zhaojun.zfile.module.storage.driver.StoragePath;
 import im.zhaojun.zfile.module.storage.model.bo.RefreshTokenCacheBO;
 import im.zhaojun.zfile.module.storage.model.bo.StorageSourceMetadata;
 import im.zhaojun.zfile.module.storage.model.dto.RefreshTokenInfoDTO;
@@ -29,30 +27,32 @@ import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
 import im.zhaojun.zfile.module.storage.model.param.Open115Param;
 import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
 import im.zhaojun.zfile.module.storage.service.StorageSourceConfigService;
-import im.zhaojun.zfile.module.storage.service.base.AbstractProxyTransferService;
-import im.zhaojun.zfile.module.storage.service.base.RefreshTokenService;
+import im.zhaojun.zfile.module.storage.service.base.AbstractOAuthRestClientService;
+import im.zhaojun.zfile.module.storage.service.base.BatchMoveSupport;
+import im.zhaojun.zfile.module.storage.support.Open115ApiClient;
 import im.zhaojun.zfile.module.storage.support.Open115IdCacheService;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.IOUtils;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.net.URI;
 import java.util.*;
 
 @Service
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 @Slf4j
-public class Open115ServiceImpl extends AbstractProxyTransferService<Open115Param>  implements RefreshTokenService {
+public class Open115ServiceImpl extends AbstractOAuthRestClientService<Open115Param> implements BatchMoveSupport {
 
     @Resource
     private StorageSourceConfigService storageSourceConfigService;
@@ -62,297 +62,344 @@ public class Open115ServiceImpl extends AbstractProxyTransferService<Open115Para
      */
     private static final String DEFAULT_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 
-    /**
-     * 访问令牌字段名称
-     */
-    public static final String ACCESS_TOKEN_FIELD_NAME = "access_token";
+    private static final String REJECTED_TOKEN_KEY = "rejectedRefreshTokenFingerprint";
 
-    /**
-     * 刷新令牌字段名称
-     */
-    public static final String REFRESH_TOKEN_FIELD_NAME = "refresh_token";
-
-    /**
-     * 过期时间字段名称
-     */
-    public static final String EXPIRES_IN_FIELD_NAME = "expires_in";
-
-    /**
-     * 分页最大每页条数限制
-     */
-    public static final Integer FILE_LIST_LIMIT = 1150;
-
-    /**
-     * 文件类型: 文件
-     */
     private static final String FC_FILE = "1";
+
+    private final Open115ApiClient api = new Open115ApiClient(this::plainRestClient, this::checkExpiredAndGetAccessToken,
+            this::recoverAccessToken);
+
+    private final Open115UploadUtils uploads = new Open115UploadUtils(api);
+
+    private volatile RejectedAuthorization rejectedAuthorization;
 
     /**
      * 下载地址缓存: 默认过期时间 50 分钟 (115 下载地址到期时间为 1 小时)， key 为 pick_code + userAgent
      */
-    private final Cache<String, String> DOWNLOAD_URL_CACHE = CacheUtil.newTimedCache(50 * 60 * 1000,10 * 60 * 1000);
+    private final Cache<String, String> downloadUrls;
 
-    /**
-     * 访问频率控制器, 用于限制 QPS, 避免请求过快被 115 限制.
-     */
-    private RateLimiter rateLimiter;
-
-    /**
-     * ID 缓存服务
-     */
     private Open115IdCacheService idCacheService;
+
+    public Open115ServiceImpl() {
+        this(50 * 60 * 1000L);
+    }
+
+    Open115ServiceImpl(long downloadUrlTtlMillis) {
+        downloadUrls = CacheUtil.newLRUCache(1024, downloadUrlTtlMillis);
+    }
+
+    private record RejectedAuthorization(String fingerprint, String message) {
+
+    }
+
+    private String remotePath(StoragePath path) {
+        return new StoragePath(StringUtils.concat(param.getBasePath(), path.value())).value();
+    }
 
     @Override
     public void init() {
-        this.rateLimiter = RateLimiter.create(param.getQps());
         this.idCacheService = new Open115IdCacheService(this::sendGetRequestWithAuth);
+        initTokenCache(storageId, param.getAccessToken(), param.getRefreshToken(), param.getRefreshTokenExpiredAt());
+    }
 
-        Integer refreshTokenExpiredAt = param.getRefreshTokenExpiredAt();
-        if (refreshTokenExpiredAt == null) {
-            refreshAccessToken();
-        } else {
-            RefreshTokenInfoDTO tokenInfoDTO = RefreshTokenInfoDTO.success(param.getAccessToken(), param.getRefreshToken(), refreshTokenExpiredAt);
-            RefreshTokenCacheBO.putRefreshTokenInfo(storageId, RefreshTokenCacheBO.RefreshTokenInfo.success(tokenInfoDTO));
-        }
+    @Override
+    protected Double rateLimitQps() {
+        return param.getQps();
     }
 
     @Override
     public List<FileItemResult> fileList(String folderPath) throws Exception {
-        String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), folderPath);
-        String pathId = idCacheService.getPathId(fullPath, true);
+        String fullPath = remotePath(toStoragePath(folderPath));
+        long observed = idCacheService.revision();
+        String pathId = directoryId(fullPath);
         List<FileItemResult> result = new ArrayList<>();
-
-        int offset = 0;
-        int count;
-        do {
-            // https://www.yuque.com/115yun/open/kz9ft9a7s57ep868
-            JSONObject jsonObject = sendGetRequestWithAuth("https://proapi.115.com/open/ufile/files", new JSONObject()
-                    .fluentPut("cid", pathId)
-                    .fluentPut("offset", offset)
-                    .fluentPut("limit", FILE_LIST_LIMIT)
-                    .fluentPut("show_dir", 1));
-
-            // 如果请求 id 与返回 id 不符，是 115 做了兼容处理，直接返回了根目录
-            String cid = jsonObject.getString("cid");
-            if (StringUtils.isNotBlank(pathId) && !Objects.equals(cid, pathId)) {
-                log.warn("请求的路径 ID '{}' 与返回的路径 ID '{}' 不符, 可能是 115 做了兼容处理, 返回了根目录.", pathId, cid);
-                throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
-            }
-
-            JSONArray fileList = jsonObject.getJSONArray("data");
-            for (int i = 0; i < fileList.size(); i++) {
-                JSONObject fileItem = fileList.getJSONObject(i);
-                FileItemResult fileItemResult = listJsonToFileItem(fileItem, folderPath);
-                result.add(fileItemResult);
-            }
-
-            count = jsonObject.getInteger("count");
-            offset += FILE_LIST_LIMIT;
-        } while (result.size() < count);
-
+        try {
+            idCacheService.forEachChild(pathId, fileItem -> result.add(listJsonToFileItem(fileItem, folderPath, observed)));
+        } catch (NotFoundAccessException e) {
+            idCacheService.invalidateDirectory(fullPath);
+            throw e;
+        }
         return result;
     }
 
     @Override
     public FileItemResult getFileItem(String pathAndName) {
-        String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), pathAndName);
-        String fileId = idCacheService.getFileId(fullPath, false);
-        if (fileId == null) {
-            fileId = idCacheService.getPathId(fullPath, true);
-        }
-
-        // https://www.yuque.com/115yun/open/rl8zrhe2nag21dfw
-        JSONObject jsonObject = sendGetRequestWithAuth("https://proapi.115.com/open/folder/get_info", new JSONObject()
-                .fluentPut("file_id", fileId));
-
-        JSONObject fileItem = jsonObject.getJSONObject("data");
-        return itemJsonToFileItem(fileItem, FileUtils.getParentPath(pathAndName));
+        return getFileItemByStoragePath(toStoragePath(pathAndName).value(),
+                FileUtils.getParentPath(pathAndName));
     }
 
     /**
-     * 按"已含用户根目录/分享路径的完整路径(相对 param.basePath)"获取文件项, 仅拼 param.basePath,
-     * 不再拼 getCurrentUserBasePath(); 供 getDownloadUrl 使用, 避免登录用户访问分享/直链下载时
-     * 与已含 sharePath 的路径二次拼接导致路径错误. 与 {@link #getFileItem} 的区别仅在路径拼接.
+     * 获取文件原始信息.
+     *
+     * @param   pathAndName
+     *          包含用户根目录、不含 basePath 的路径
+     *
+     * @return  文件信息，path 为同一口径下的父目录
      */
-    private FileItemResult getOriginFileItem(String pathAndName) {
-        String fullPath = StringUtils.concat(param.getBasePath(), pathAndName);
-        String fileId = idCacheService.getFileId(fullPath, false);
-        if (fileId == null) {
-            fileId = idCacheService.getPathId(fullPath, true);
+    public FileItemResult getOriginFileItem(String pathAndName) {
+        return getFileItemByStoragePath(pathAndName, FileUtils.getParentPath(pathAndName));
+    }
+
+    /**
+     * 查询单个文件或文件夹的信息。
+     *
+     * @param   storagePath
+     *          包含用户根目录、不含 basePath 的路径，用于定位文件 ID 和生成下载地址
+     *
+     * @param   folderPath
+     *          返回结果中的 path，由调用方按其入参口径给出父目录
+     *
+     * @return  文件信息
+     */
+    private FileItemResult getFileItemByStoragePath(String storagePath, String folderPath) {
+        String fullPath = remotePath(new StoragePath(storagePath));
+        return itemJsonToFileItem(pathInfo(fullPath), storagePath, folderPath);
+    }
+
+    private JsonNode pathInfo(String fullPath) {
+        String path = StringUtils.trimEndSlashes(fullPath);
+        ObjectNode response = sendPostRequestWithAuth(Open115ApiClient.PATH_INFO_URL, Map.of("path", path.isEmpty() ? "/" : path));
+        JsonNode data = response.path("data");
+        // 查询尚未上传的路径时，115 会在成功响应中用空数组表示未找到条目。
+        if (data.isArray() && data.isEmpty()) {
+            throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
         }
+        if (!data.isObject()) {
+            throw new SystemException("115 路径详情的 data 应为对象，实际类型为 " + data.getNodeType());
+        }
+        return data;
+    }
 
-        // https://www.yuque.com/115yun/open/rl8zrhe2nag21dfw
-        JSONObject jsonObject = sendGetRequestWithAuth("https://proapi.115.com/open/folder/get_info", new JSONObject()
-                .fluentPut("file_id", fileId));
+    private String directoryId(String fullPath) {
+        long observed = idCacheService.revision();
+        String cached = idCacheService.cachedDirectory(fullPath);
+        if (cached != null) {
+            return cached;
+        }
+        String id = lookupId(fullPath, FileTypeEnum.FOLDER);
+        idCacheService.rememberLookup(observed, fullPath, id);
+        return id;
+    }
 
-        JSONObject fileItem = jsonObject.getJSONObject("data");
-        return itemJsonToFileItem(fileItem, FileUtils.getParentPath(pathAndName));
+    private String lookupId(String fullPath, FileTypeEnum type) {
+        JsonNode info = pathInfo(fullPath);
+        String category = info.path("file_category").asText();
+        String id = info.path("file_id").asText("");
+        if (!(FC_FILE.equals(category) || "0".equals(category)) || id.isBlank()) {
+            throw new SystemException("115 路径详情缺少有效的 file_category 或 file_id");
+        }
+        if (!(type == FileTypeEnum.FILE ? FC_FILE : "0").equals(category)) {
+            throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
+        }
+        return id;
     }
 
     @Override
     public boolean newFolder(String path, String name) {
         if (StringUtils.length(name) > 255) {
-            throw new BizException("文件夹名称过长, 不能超过 255 个字符.");
+            throw new BizException(ErrorCode.BIZ_FOLDER_NAME_TOO_LONG);
         }
-        String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path);
-        String pathId = idCacheService.getPathId(fullPath, true);
+        String fullPath = remotePath(toStoragePath(path));
+        String pathId = directoryId(fullPath);
 
         // https://www.yuque.com/115yun/open/qur839kyx9cgxpxi
-        JSONObject jsonObject = sendPostRequestWithAuth("https://proapi.115.com/open/folder/add", new JSONObject()
-                .fluentPut("pid", pathId)
-                .fluentPut("file_name", name));
+        Map<String, Object> params = new HashMap<>();
+        params.put("pid", pathId);
+        params.put("file_name", name);
+        ObjectNode jsonObject = sendPostRequestWithAuth("https://proapi.115.com/open/folder/add", params);
 
-        JSONObject data = jsonObject.getJSONObject("data");
-        String fileId = data.getString("file_id");
+        JsonNode data = jsonObject.get("data");
+        String fileId = data.get("file_id").asText();
         idCacheService.putPathId(StringUtils.concat(fullPath, name), fileId);
         return true;
     }
 
     @Override
     public boolean deleteFile(String path, String name) {
-        String deleteFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, name);
-        String deleteParentPath = FileUtils.getParentPath(deleteFullPath);
-
-        String fileId = idCacheService.getFileId(deleteFullPath, true);
-        String parentPathId = idCacheService.getPathId(deleteParentPath, true);
-
-        // https://www.yuque.com/115yun/open/kt04fu8vcchd2fnb
-        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/delete", new JSONObject()
-                .fluentPut("parent_id", parentPathId)
-                .fluentPut("file_ids", fileId));
-
-        idCacheService.deleteFileId(deleteFullPath);
-        return true;
+        return deleteItem(path, name, FileTypeEnum.FILE);
     }
 
     @Override
     public boolean deleteFolder(String path, String name) {
-        String deleteFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, name);
-        String deleteParentPath = FileUtils.getParentPath(deleteFullPath);
+        return deleteItem(path, name, FileTypeEnum.FOLDER);
+    }
 
-        String pathId = idCacheService.getPathId(deleteFullPath, true);
-        String parentPathId = idCacheService.getPathId(deleteParentPath, true);
-
-        // https://www.yuque.com/115yun/open/kt04fu8vcchd2fnb
-        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/delete", new JSONObject()
-                .fluentPut("parent_id", parentPathId)
-                .fluentPut("file_ids", pathId));
-
-        idCacheService.deletePathId(deleteFullPath);
+    private boolean deleteItem(String path, String name, FileTypeEnum type) {
+        String deleteFullPath = remotePath(toStoragePath(path, name));
+        String id = lookupId(deleteFullPath, type);
+        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/delete", Map.of("file_ids", id));
+        if (type == FileTypeEnum.FOLDER) {
+            idCacheService.invalidateDirectory(deleteFullPath);
+        }
         return true;
     }
 
     @Override
     public boolean copyFile(String path, String name, String targetPath, String targetName) {
-        String srcFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, name);
-        String targetFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), targetPath);
-
-        String srcFileId = idCacheService.getFileId(srcFullPath, true);
-        String targetPathId = idCacheService.getPathId(targetFullPath, true);
-
-        // https://www.yuque.com/115yun/open/lvas49ar94n47bbk
-        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/copy", new JSONObject()
-                .fluentPut("pid", targetPathId)
-                .fluentPut("file_id", srcFileId)
-                .fluentPut("nodupli", 1));
-        return true;
+        return copyItem(path, name, targetPath, targetName, FileTypeEnum.FILE);
     }
 
     @Override
     public boolean copyFolder(String path, String name, String targetPath, String targetName) {
-        String srcFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, name);
-        String targetFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), targetPath);
+        return copyItem(path, name, targetPath, targetName, FileTypeEnum.FOLDER);
+    }
 
-        String srcPathId = idCacheService.getPathId(srcFullPath, true);
-        String targetPathId = idCacheService.getPathId(targetFullPath, true);
+    private boolean copyItem(String path, String name, String targetPath, String targetName, FileTypeEnum type) {
+        if (StringUtils.isNotBlank(targetName) && !StringUtils.equals(name, targetName)) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_NOT_SUPPORT_OPERATION, "115 网盘开放平台不支持在复制时指定新名称");
+        }
+
+        String srcFullPath = remotePath(toStoragePath(path, name));
+        String targetFullPath = remotePath(toStoragePath(targetPath));
+
+        String srcId = lookupId(srcFullPath, type);
+        String targetPathId = directoryId(targetFullPath);
 
         // https://www.yuque.com/115yun/open/lvas49ar94n47bbk
-        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/copy", new JSONObject()
-                .fluentPut("pid", targetPathId)
-                .fluentPut("file_id", srcPathId)
-                .fluentPut("nodupli", 1));
-
+        Map<String, Object> params = new HashMap<>();
+        params.put("pid", targetPathId);
+        params.put("file_id", srcId);
+        params.put("nodupli", 1);
+        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/copy", params);
         return true;
     }
 
     @Override
     public boolean moveFile(String path, String name, String targetPath, String targetName) {
-        String srcFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, name);
-        String targetFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), targetPath, targetName);
-
-        String srcFileId = idCacheService.getFileId(srcFullPath, true);
-        String targetPathId = idCacheService.getPathId(StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), targetPath), true);
-
-        // https://www.yuque.com/115yun/open/vc6fhi2mrkenmav2
-        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/move", new JSONObject()
-                .fluentPut("to_cid", targetPathId)
-                .fluentPut("file_ids", srcFileId));
-
-        String id = idCacheService.removeFileIdByPath(srcFullPath);
-        idCacheService.putFileId(targetFullPath, id);
-        return true;
+        return moveItem(path, name, targetPath, targetName, FileTypeEnum.FILE);
     }
 
     @Override
     public boolean moveFolder(String path, String name, String targetPath, String targetName) {
-        String srcFullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, name);
+        return moveItem(path, name, targetPath, targetName, FileTypeEnum.FOLDER);
+    }
 
-        String srcPathId = idCacheService.getPathId(srcFullPath, true);
-        String targetPathId = idCacheService.getPathId(StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), targetPath), true);
+    @Override
+    public Map<String, String> moveBatch(String source, List<String> names, String target, FileTypeEnum type) {
+        String sourcePath = remotePath(toStoragePath(source));
+        String targetPath = remotePath(toStoragePath(target));
+        Set<String> selected = new HashSet<>(names);
+        Map<String, String> ids = new LinkedHashMap<>();
+        Map<String, String> failures = new HashMap<>();
+        String category = type == FileTypeEnum.FILE ? FC_FILE : "0";
+        idCacheService.forEachChild(directoryId(sourcePath), item -> {
+            String name = item.path("fn").asText();
+            if (selected.contains(name) && category.equals(item.path("fc").asText())) {
+                String id = item.path("fid").asText("");
+                if (id.isBlank() || ids.putIfAbsent(name, id) != null) {
+                    failures.put(name, "115 列表中无法确定唯一的条目 ID");
+                }
+            }
+        });
+        for (String name : names) {
+            if (!ids.containsKey(name)) {
+                failures.putIfAbsent(name, ErrorCode.BIZ_FILE_NOT_EXIST.getMessage());
+            }
+        }
+        ids.keySet().removeAll(failures.keySet());
+        if (!ids.isEmpty()) {
+            String destination = directoryId(targetPath);
+            try {
+                sendPostRequestWithAuth("https://proapi.115.com/open/ufile/move",
+                        Map.of("file_ids", String.join(",", ids.values()), "to_cid", destination));
+            } finally {
+                if (type == FileTypeEnum.FOLDER) {
+                    for (String name : ids.keySet()) {
+                        idCacheService.invalidateDirectory(StringUtils.concat(sourcePath, name));
+                        idCacheService.invalidateDirectory(StringUtils.concat(targetPath, name));
+                    }
+                }
+            }
+        }
+        return failures;
+    }
+
+    private boolean moveItem(String path, String name, String targetPath, String targetName, FileTypeEnum type) {
+        if (StringUtils.length(targetName) > 255) {
+            throw new BizException(ErrorCode.BIZ_FOLDER_NAME_TOO_LONG);
+        }
+        String srcFullPath = remotePath(toStoragePath(path, name));
+
+        String srcId = lookupId(srcFullPath, type);
+        String targetPathId = directoryId(remotePath(toStoragePath(targetPath)));
 
         // https://www.yuque.com/115yun/open/vc6fhi2mrkenmav2
-        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/move", new JSONObject()
-                .fluentPut("to_cid", targetPathId)
-                .fluentPut("file_ids", srcPathId));
+        Map<String, Object> params = new HashMap<>();
+        params.put("to_cid", targetPathId);
+        params.put("file_ids", srcId);
+        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/move", params);
 
-        idCacheService.deletePathId(srcFullPath);
+        String movedFullPath = remotePath(toStoragePath(targetPath, name));
+        rememberDirectoryMove(type, srcFullPath, movedFullPath, srcId);
+        if (renameAfterMove(srcId, name, targetName)) {
+            rememberDirectoryMove(type, movedFullPath, remotePath(toStoragePath(targetPath, targetName)), srcId);
+        }
+        return true;
+    }
+
+    /**
+     * 115 的移动接口只能换目录，目标名与原名不同时在移动后再改名。
+     * 名称为空或与原名相同时不发请求。
+     *
+     * @return  是否发起了改名请求
+     */
+    private boolean renameAfterMove(String id, String name, String targetName) {
+        if (StringUtils.isBlank(targetName) || StringUtils.equals(name, targetName)) {
+            return false;
+        }
+        Map<String, Object> params = new HashMap<>();
+        params.put("file_id", id);
+        params.put("file_name", targetName);
+        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/update", params);
         return true;
     }
 
     @Override
     public boolean renameFile(String path, String name, String newName) {
-        if (StringUtils.length(newName) > 255) {
-            throw new BizException("文件夹名称过长, 不能超过 255 个字符.");
-        }
-        String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, name);
-        String fileId = idCacheService.getFileId(fullPath, true);
-
-        // https://www.yuque.com/115yun/open/gyrpw5a0zc4sengm
-        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/update", new JSONObject()
-                .fluentPut("file_id", fileId)
-                .fluentPut("file_name", newName));
-
-        idCacheService.deletePathId(fullPath);
-        idCacheService.putFileId(StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, newName), fileId);
-        return true;
+        return renameItem(path, name, newName, FileTypeEnum.FILE);
     }
 
     @Override
     public boolean renameFolder(String path, String name, String newName) {
+        return renameItem(path, name, newName, FileTypeEnum.FOLDER);
+    }
+
+    private boolean renameItem(String path, String name, String newName, FileTypeEnum type) {
         if (StringUtils.length(newName) > 255) {
-            throw new BizException("文件夹名称过长, 不能超过 255 个字符.");
+            throw new BizException(ErrorCode.BIZ_FOLDER_NAME_TOO_LONG);
         }
-        String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, name);
-        String pathId = idCacheService.getPathId(fullPath, true);
+        String fullPath = remotePath(toStoragePath(path, name));
+        String id = lookupId(fullPath, type);
 
         // https://www.yuque.com/115yun/open/gyrpw5a0zc4sengm
-        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/update", new JSONObject()
-                .fluentPut("file_id", pathId)
-                .fluentPut("file_name", newName));
+        Map<String, Object> params = new HashMap<>();
+        params.put("file_id", id);
+        params.put("file_name", newName);
+        sendPostRequestWithAuth("https://proapi.115.com/open/ufile/update", params);
 
-        idCacheService.deletePathId(fullPath);
-        idCacheService.putPathId(StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), path, newName), pathId);
+        rememberDirectoryMove(type, fullPath, remotePath(toStoragePath(path, newName)), id);
         return true;
+    }
+
+    private void rememberDirectoryMove(FileTypeEnum type, String source, String target, String id) {
+        if (type == FileTypeEnum.FOLDER) {
+            idCacheService.invalidateDirectory(source);
+            idCacheService.invalidateDirectory(target);
+            idCacheService.putPathId(target, id);
+        }
+    }
+
+    /** 直连地址需要列表中的 pickCode；仅有路径时由下载请求查询。 */
+    @Override
+    public boolean canBuildPermanentUrlFromPath() {
+        return isProxyDownloadEnabled() && isDownloadUrlPermanent();
     }
 
     @Override
     public String getDownloadUrl(String pathAndName) {
-        if (param.isEnableProxyDownload() && StringUtils.isEmpty(param.getDomain())) {
+        if (isProxyDownloadEnabled()) {
             return getProxyDownloadUrl(pathAndName);
         } else {
-            // 此处 pathAndName 已是包含用户根目录/分享路径的完整路径(相对 param.basePath),
-            // 必须用 getOriginFileItem(仅拼 param.basePath); 不能用 getFileItem(会再拼一次
-            // getCurrentUserBasePath 导致重复, 登录用户访问分享/直链下载时路径错误).
             FileItemResult fileItem = getOriginFileItem(pathAndName);
             if (fileItem == null || fileItem.getType() != FileTypeEnum.FILE) {
                 throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
@@ -362,7 +409,7 @@ public class Open115ServiceImpl extends AbstractProxyTransferService<Open115Para
     }
 
     private String getProxyDownloadUrlByPickCode(String pathAndName, String pickCode) {
-        if (param.isEnableProxyDownload() && StringUtils.isEmpty(param.getDomain())) {
+        if (isProxyDownloadEnabled()) {
             return getProxyDownloadUrl(pathAndName);
         } else {
             return StringUtils.concat(getSystemConfigService().getAxiosFromDomainOrSetting(), Open115UrlController.PROXY_DOWNLOAD_LINK_PREFIX, storageId + "", pickCode);
@@ -377,27 +424,41 @@ public class Open115ServiceImpl extends AbstractProxyTransferService<Open115Para
         } else {
             userAgent = request.getHeader(HttpHeaders.USER_AGENT);
         }
+        return getOpen115DownloadUrlByPickCode(pickCode, userAgent);
+    }
 
-        return DOWNLOAD_URL_CACHE.get(pickCode + "_" + userAgent, () -> {
+    /**
+     * 获取文件下载地址。115 返回的地址与申请时的 User-Agent 绑定，下载时必须使用同一个 User-Agent。
+     *
+     * @param   pickCode
+     *          文件提取码
+     * @param   userAgent
+     *          申请地址和下载时使用的 User-Agent
+     * @return  下载地址
+     */
+    private String getOpen115DownloadUrlByPickCode(String pickCode, String userAgent) {
+        return downloadUrls.get(pickCode + "_" + userAgent, false, () -> {
             Map<String, List<String>> headers = new HashMap<>();
             headers.put(HttpHeaders.USER_AGENT, Collections.singletonList(userAgent));
 
             // https://www.yuque.com/115yun/open/um8whr91bxb5997o
-            JSONObject jsonObject = sendRequest("https://proapi.115.com/open/ufile/downurl", Method.POST, true,
-                    new JSONObject().fluentPut("pick_code", pickCode),
+            ObjectNode jsonObject = api.request("https://proapi.115.com/open/ufile/downurl", HttpMethod.POST,
+                    Map.of("pick_code", pickCode),
                     headers
             );
 
             String finalUrl = null;
-            JSONObject dataObject = jsonObject.getJSONObject("data");
+            JsonNode dataObject = jsonObject.get("data");
             if (dataObject != null && !dataObject.isEmpty()) {
-                Set<String> keys = dataObject.keySet();
-                String dynamicKey = keys.iterator().next();
-                JSONObject fileObject = dataObject.getJSONObject(dynamicKey);
-                if (fileObject != null) {
-                    JSONObject urlObject = fileObject.getJSONObject("url");
-                    if (urlObject != null) {
-                        finalUrl = urlObject.getString("url");
+                Iterator<String> fieldNames = dataObject.propertyNames().iterator();
+                if (fieldNames.hasNext()) {
+                    String dynamicKey = fieldNames.next();
+                    JsonNode fileObject = dataObject.get(dynamicKey);
+                    if (fileObject != null) {
+                        JsonNode urlObject = fileObject.get("url");
+                        if (urlObject != null) {
+                            finalUrl = urlObject.get("url").asText();
+                        }
                     }
                 }
             }
@@ -415,19 +476,30 @@ public class Open115ServiceImpl extends AbstractProxyTransferService<Open115Para
         return super.getProxyUploadUrl(path, name);
     }
 
+    /**
+     * 115 上传只能经服务端中转。
+     *
+     * @return  始终允许服务端代理上传
+     */
+    @Override
+    public boolean isProxyUploadEnabled() {
+        return true;
+    }
+
     @Override
     public void uploadFile(String pathAndName, InputStream inputStream, Long size) throws Exception {
         File tempFile = File.createTempFile("open115-upload-", ".tmp");
         try {
-            // 将 inputStream 写入到 tempFile
-            IOUtils.copy(inputStream, new FileOutputStream(tempFile));
+            try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+                IOUtils.copy(inputStream, fos);
+            }
 
-            String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), pathAndName);
+            String fullPath = remotePath(toStoragePath(pathAndName));
             String folderPath = FileUtils.getParentPath(fullPath);
             String fileName = FileUtils.getName(fullPath);
-            String pathId = idCacheService.getPathId(folderPath, true);
+            String pathId = directoryId(folderPath);
 
-            Open115UploadUtils.uploadFile(tempFile, fileName, pathId, this::checkExpiredAndGetAccessToken);
+            uploads.uploadFile(tempFile, fileName, pathId);
         } finally {
             boolean delete = tempFile.delete();
             if (!delete) {
@@ -438,63 +510,102 @@ public class Open115ServiceImpl extends AbstractProxyTransferService<Open115Para
 
     @Override
     public ResponseEntity<org.springframework.core.io.Resource> downloadToStream(String pathAndName) throws Exception {
-        String fullPath = StringUtils.concat(param.getBasePath(), pathAndName);
-        String fileId = idCacheService.getFileId(fullPath, true);
-
-        // https://www.yuque.com/115yun/open/rl8zrhe2nag21dfw
-        JSONObject fileInfoJSONObj = sendGetRequestWithAuth("https://proapi.115.com/open/folder/get_info", new JSONObject().fluentPut("file_id", fileId));
-        String pickCode = fileInfoJSONObj.getJSONObject("data").getString("pick_code");
-        String originUrl = getOpen115DownloadUrlByPickCode(pickCode);
-
+        String fullPath = remotePath(new StoragePath(pathAndName));
+        String originUrl = getOpen115DownloadUrlByPickCode(filePickCode(fullPath));
         HttpServletRequest request = RequestHolder.getRequest();
-        HttpRequest httpRequest = HttpUtil.createGet(originUrl);
-        httpRequest.header(HttpHeaders.RANGE, request.getHeader(HttpHeaders.RANGE));
-        httpRequest.header(HttpHeaders.USER_AGENT, RequestHolder.getRequest().getHeader(HttpHeaders.USER_AGENT), true);
-        HttpResponse httpResponse = httpRequest.executeAsync();
-
-        try {
-            HttpServletResponse response = RequestHolder.getResponse();
-            response.setStatus(httpResponse.getStatus());
-            OutputStream outputStream = response.getOutputStream();
-
-            Map<String, List<String>> headers = httpResponse.headers();
-            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
-                String key = entry.getKey();
-                List<String> value = entry.getValue();
-                response.setHeader(key, String.join(",", value));
-            }
-            httpResponse.writeBody(outputStream, true, null);
-        } catch (Exception e) {
-            if (StringUtils.contains(e.getMessage(), "ClientAbortException")) {
-                // ignore 客户端中止异常
-            } else {
-                throw e;
-            }
-        }
+        executeWithTranslate(() -> {
+            streamingRestClient().get()
+                    .uri(RestClientSupport.toUri(originUrl))
+                    .headers(headers -> {
+                        if (param.isEnableRange()) {
+                            String rangeHeader = request.getHeader(HttpHeaders.RANGE);
+                            if (StringUtils.isNotBlank(rangeHeader)) {
+                                headers.set(HttpHeaders.RANGE, rangeHeader);
+                            }
+                        }
+                        String userAgent = request.getHeader(HttpHeaders.USER_AGENT);
+                        headers.set(HttpHeaders.USER_AGENT, StringUtils.isBlank(userAgent) ? DEFAULT_USER_AGENT : userAgent);
+                    })
+                    .exchange((_, clientResponse) -> {
+                        writeDownloadResponse(clientResponse, param.isEnableRange());
+                        return null;
+                    });
+            return null;
+        });
 
         return null;
     }
 
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void consumeDownloadStream(String pathAndName, DownloadStreamConsumer consumer) {
+        String fullPath = remotePath(new StoragePath(pathAndName));
+        String originUrl = getInternalDownloadUrl(fullPath);
+
+        executeWithTranslate(() -> {
+            streamingRestClient().get()
+                    .uri(RestClientSupport.toUri(originUrl))
+                    .headers(headers -> headers.set(HttpHeaders.USER_AGENT, DEFAULT_USER_AGENT))
+                    .exchange((_, clientResponse) -> {
+                        consumeClientHttpResponseBody(clientResponse, consumer);
+                        return null;
+                    });
+            return null;
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>下载地址与 User-Agent 绑定，只在打开时按默认 User-Agent 获取一次，各次区间读取使用同一 User-Agent。</p>
+     */
+    @Override
+    public RangeReader openRangeReader(String pathAndName) {
+        URI downloadUri = RestClientSupport.toUri(getInternalDownloadUrl(
+                remotePath(new StoragePath(pathAndName))));
+        return new RangeReader() {
+
+            @Override
+            public int read(long position, byte[] buffer, int offset, int length) throws IOException {
+                return readRange(streamingRestClient().get()
+                        .uri(downloadUri)
+                        .header(HttpHeaders.USER_AGENT, DEFAULT_USER_AGENT), position, buffer, offset, length);
+            }
+
+            @Override
+            public void close() {
+            }
+
+        };
+    }
+
+    /**
+     * 获取服务端内部读取用的下载地址，按默认 User-Agent 申请。
+     */
+    private String getInternalDownloadUrl(String fullPath) {
+        return getOpen115DownloadUrlByPickCode(filePickCode(fullPath), DEFAULT_USER_AGENT);
+    }
+
+    private String filePickCode(String fullPath) {
+        JsonNode info = pathInfo(fullPath);
+        if ("0".equals(info.path("file_category").asText())) {
+            throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
+        }
+        String code = info.path("pick_code").asText("");
+        if (code.isBlank()) {
+            throw new SystemException("115 文件详情缺少 pick_code");
+        }
+        return code;
+    }
+
+    /**
+     * 按 115 刷新响应的 expires_in 保存新令牌到期时间。
+     */
     @Override
     public void refreshAccessToken() {
-        try {
-            RefreshTokenInfoDTO tokenInfoDTO = getAndRefreshToken();
-
-            StorageSourceConfig accessTokenConfig = storageSourceConfigService.findByStorageIdAndName(storageId, StorageConfigConstant.ACCESS_TOKEN_KEY);
-            StorageSourceConfig refreshTokenConfig = storageSourceConfigService.findByStorageIdAndName(storageId, StorageConfigConstant.REFRESH_TOKEN_KEY);
-            StorageSourceConfig refreshTokenExpiredAtConfig = storageSourceConfigService.findByStorageIdAndName(storageId, StorageConfigConstant.REFRESH_TOKEN_EXPIRED_AT_KEY);
-            accessTokenConfig.setValue(tokenInfoDTO.getAccessToken());
-            refreshTokenConfig.setValue(tokenInfoDTO.getRefreshToken());
-            refreshTokenExpiredAtConfig.setValue(String.valueOf(tokenInfoDTO.getExpiredAt()));
-
-            storageSourceConfigService.updateBatch(storageId, Arrays.asList(accessTokenConfig, refreshTokenConfig, refreshTokenExpiredAtConfig));
-            RefreshTokenCacheBO.putRefreshTokenInfo(storageId, RefreshTokenCacheBO.RefreshTokenInfo.success(tokenInfoDTO));
-
-        } catch (Exception e) {
-            RefreshTokenCacheBO.putRefreshTokenInfo(storageId, RefreshTokenCacheBO.RefreshTokenInfo.fail(getStorageTypeEnum().getDescription() + " AccessToken 刷新失败: " + e.getMessage()));
-            throw new SystemException("存储源 " + storageId + " 刷新令牌失败, 获取时发生异常.", e);
-
-        }
+        refreshOAuth2Token(storageId, storageSourceConfigService, null, this::requestToken);
     }
 
     @Override
@@ -510,153 +621,175 @@ public class Open115ServiceImpl extends AbstractProxyTransferService<Open115Para
     }
 
     /**
-     * 根据 RefreshToken 刷新 AccessToken, 返回刷新后的 Token.
+     * 用刷新令牌请求 115 令牌接口，见 <a href="https://www.yuque.com/115yun/open/opnx8yezo4at2be6">刷新 access_token</a>。
      *
-     * @return  刷新后的 Token
+     * @param   refreshToken
+     *          当前刷新令牌
+     *
+     * @return  响应 data 中的令牌信息；请求失败或接口返回失败状态时抛出异常
      */
-    private RefreshTokenInfoDTO getAndRefreshToken() {
-        StorageSourceConfig refreshStorageSourceConfig =
-                storageSourceConfigService.findByStorageIdAndName(storageId, StorageConfigConstant.REFRESH_TOKEN_KEY);
-
-        String value = refreshStorageSourceConfig.getValue();
-
-        // https://www.yuque.com/115yun/open/opnx8yezo4at2be6
-        JSONObject jsonObject = sendRequest("https://passportapi.115.com/open/refreshToken", Method.POST, false,
-                Map.of("refresh_token", refreshStorageSourceConfig.getValue()),
-                null);
-
-        JSONObject jsonBody = jsonObject.getJSONObject("data");
-        String accessToken = jsonBody.getString(ACCESS_TOKEN_FIELD_NAME);
-        String refreshToken = jsonBody.getString(REFRESH_TOKEN_FIELD_NAME);
-        Integer expiresIn = jsonBody.getInteger(EXPIRES_IN_FIELD_NAME);
-        return RefreshTokenInfoDTO.success(accessToken, refreshToken, expiresIn);
+    private JsonNode requestToken(String refreshToken) {
+        if (StringUtils.isBlank(refreshToken)) {
+            throw new SystemException("115 缺少刷新令牌，请重新授权");
+        }
+        String fingerprint = DigestUtil.sha256Hex(refreshToken);
+        RejectedAuthorization previous = rejectedAuthorization;
+        if (previous != null && fingerprint.equals(previous.fingerprint())) {
+            throw new SystemException(previous.message());
+        }
+        if (fingerprint.equals(param.getRejectedRefreshTokenFingerprint())) {
+            throw new SystemException("115 刷新令牌已失效，需要重新授权");
+        }
+        try {
+            JsonNode data = api.refresh("https://passportapi.115.com/open/refreshToken", refreshToken).path("data");
+            if (data.path("refresh_token").asText("").isBlank()) {
+                throw new SystemException("115 刷新响应缺少轮换后的 refresh_token");
+            }
+            return data;
+        } catch (Open115ApiClient.ApiFailure e) {
+            if (e.requiresAuthorization()) {
+                String message = "115 需要重新授权：" + e.getMessage();
+                rejectedAuthorization = new RejectedAuthorization(fingerprint, message);
+                try {
+                    storageSourceConfigService.saveValue(storageId, StorageTypeEnum.OPEN115, REJECTED_TOKEN_KEY,
+                            "已失效刷新令牌指纹", fingerprint);
+                } catch (RuntimeException persistenceFailure) {
+                    e.addSuppressed(persistenceFailure);
+                    log.warn("保存 115 重新授权状态失败，存储源 ID: {}", storageId, persistenceFailure);
+                }
+                throw new SystemException(message, e);
+            }
+            throw e;
+        }
     }
 
-    /**
-     * 检查 AccessToken 是否过期，如果过期则刷新 AccessToken 并返回新的 AccessToken。
-     */
-    private String checkExpiredAndGetAccessToken() {
-        RefreshTokenCacheBO.RefreshTokenInfo refreshTokenInfo = RefreshTokenCacheBO.getRefreshTokenInfo(storageId);
-
-        if (refreshTokenInfo == null || refreshTokenInfo.isExpired()) {
-            // 使用双重检查锁定机制，确保同一个 storageId 只会有一个线程在刷新 AccessToken
-            synchronized (("storage-refresh-" + storageId).intern()) {
-                // 双重检查，再次从缓存中获取，确认是否其他线程已经刷新过
-                refreshTokenInfo = RefreshTokenCacheBO.getRefreshTokenInfo(storageId);
-                if (refreshTokenInfo == null || refreshTokenInfo.isExpired()) {
-                    log.info("{} AccessToken 未获取或已过期, 尝试刷新.", getStorageSimpleInfo());
-                    refreshAccessToken();
-                    refreshTokenInfo = RefreshTokenCacheBO.getRefreshTokenInfo(storageId);
+    private String recoverAccessToken(String rejected) {
+        if (storageId <= 0 || StorageContextFlag.CONNECTION_PROBE.isActive()) {
+            throw new SystemException("115 测试连接的访问令牌失效，请重新授权");
+        }
+        synchronized (("storage-refresh-" + storageId).intern()) {
+            RefreshTokenCacheBO.RefreshTokenInfo cached = RefreshTokenCacheBO.getRefreshTokenInfo(storageId);
+            if (cached != null && !cached.isExpired() && !rejected.equals(cached.getData().getAccessToken())) {
+                return cached.getData().getAccessToken();
+            }
+            Map<String, String> saved = new HashMap<>();
+            for (StorageSourceConfig config : storageSourceConfigService.reloadStorageConfig(storageId)) {
+                saved.put(config.getName(), config.getValue());
+            }
+            String access = saved.get(StorageConfigConstant.ACCESS_TOKEN_KEY);
+            String refresh = saved.get(StorageConfigConstant.REFRESH_TOKEN_KEY);
+            String expiry = saved.get(StorageConfigConstant.REFRESH_TOKEN_EXPIRED_AT_KEY);
+            if (StringUtils.isNotBlank(access) && !access.equals(rejected) && StringUtils.isNotBlank(expiry)
+                    && StringUtils.isNotBlank(refresh)) {
+                var info = RefreshTokenCacheBO.RefreshTokenInfo.success(
+                        RefreshTokenInfoDTO.success(access, refresh, Integer.valueOf(expiry)));
+                if (!info.isExpired()) {
+                    RefreshTokenCacheBO.putRefreshTokenInfo(storageId, info);
+                    return access;
                 }
             }
+            refreshAccessToken();
+            return RefreshTokenCacheBO.getRefreshTokenInfo(storageId).getData().getAccessToken();
         }
-
-        if (refreshTokenInfo == null) {
-            throw new SystemException("存储源 " + storageId + " AccessToken 刷新失败: 未找到刷新令牌信息.");
-        }
-
-        return refreshTokenInfo.getData().getAccessToken();
     }
 
-    private JSONObject sendRequest(String url, Method method, boolean withAuth, Map<String, Object> form, Map<String, List<String>> headers) {
-        rateLimiter.acquire();
-
-        HttpRequest httpRequest = HttpUtil.createRequest(method, url)
-                .header(headers, true)
-                .form(form);
-
-        if (withAuth) {
-            httpRequest.bearerAuth(checkExpiredAndGetAccessToken());
-        }
-
-        HttpResponse httpResponse = httpRequest.execute();
-        return handleEntity(httpResponse);
+    private ObjectNode sendPostRequestWithAuth(String url, Map<String, Object> form) {
+        return api.request(url, HttpMethod.POST, form, null);
     }
 
-    private JSONObject sendPostRequestWithAuth(String url, Map<String, Object> form) {
-        return sendRequest(url, Method.POST, true, form, null);
-    }
-
-    private JSONObject sendGetRequestWithAuth(String url, Map<String, Object> form) {
-        return sendRequest(url, Method.GET, true, form, null);
-    }
-
-    private static JSONObject handleEntity(HttpResponse httpResponse) {
-        if (!httpResponse.isOk()) {
-            throw new SystemException("请求失败, 状态码: " + httpResponse.getStatus() + ", 响应体: " + httpResponse.body());
-        }
-
-        String responseBody = httpResponse.body();
-        JSONObject jsonObject = JSONObject.parseObject(responseBody);
-        if (jsonObject == null) {
-            throw new SystemException("请求失败, 响应体解析失败: " + responseBody);
-        }
-        Boolean state = jsonObject.getBoolean("state");
-        if (state == null || !state) {
-            String message = jsonObject.getString("message");
-            String code = jsonObject.getString("code");
-            throw new SystemException("请求失败, 响应消息: " + message + ", 响应码: " + code + ", 详见: https://www.yuque.com/115yun/open/rnq0cbz8tt7cu43i");
-        }
-
-        return jsonObject;
+    private ObjectNode sendGetRequestWithAuth(String url, Map<String, Object> form) {
+        return api.request(url, HttpMethod.GET, form, null);
     }
 
     /**
-     * 将微软接口返回的 JSON 对象转为 FileItemResult 对象
+     * 将 115 接口返回的 JSON 对象转为 FileItemResult 对象
      *
      * @param jsonObject    JSON 对象
      * @return              FileItemResult 对象
      */
-    private FileItemResult listJsonToFileItem(JSONObject jsonObject, String folderPath) {
+    private FileItemResult listJsonToFileItem(JsonNode jsonObject, String folderPath, long observed) {
         FileItemResult fileItemResult = new FileItemResult();
-        fileItemResult.setName(jsonObject.getString("fn"));
-        fileItemResult.setSize(jsonObject.getLong("fs"));
-        fileItemResult.setTime(new Date(jsonObject.getLong("upt") * 1000));
+        fileItemResult.setName(jsonObject.get("fn").asText());
+        fileItemResult.setSize(jsonObject.has("fs") ? jsonObject.get("fs").asLong() : null);
+        fileItemResult.setTime(new Date(jsonObject.get("upt").asLong() * 1000));
 
-        if (Objects.equals(jsonObject.getString("fc"), FC_FILE)) {
+        if (Objects.equals(jsonObject.get("fc").asText(), FC_FILE)) {
             fileItemResult.setType(FileTypeEnum.FILE);
-            String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), folderPath, fileItemResult.getName());
-            idCacheService.putFileId(fullPath, jsonObject.getString("fid"));
 
-            String pickCode = jsonObject.getString("pc");
-            fileItemResult.setUrl(getProxyDownloadUrlByPickCode(StringUtils.concat(getCurrentUserBasePath(), folderPath, fileItemResult.getName()), pickCode));
+            if (shouldGenerateFileDownloadUrl()) {
+                String pickCode = jsonObject.get("pc").asText();
+                fileItemResult.setUrl(getProxyDownloadUrlByPickCode(
+                        toStoragePath(folderPath, fileItemResult.getName()).value(), pickCode));
+            }
+            fileItemResult.setThumbnailUrl(getListThumbnailUrl(jsonObject));
         } else {
             fileItemResult.setType(FileTypeEnum.FOLDER);
-            String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), folderPath, fileItemResult.getName());
-            idCacheService.putPathId(fullPath, jsonObject.getString("fid"));
+            String fullPath = remotePath(toStoragePath(folderPath, fileItemResult.getName()));
+            idCacheService.rememberLookup(observed, fullPath, jsonObject.get("fid").asText());
         }
         fileItemResult.setPath(folderPath);
         return fileItemResult;
     }
 
     /**
-     * 将微软接口返回的 JSON 对象转为 FileItemResult 对象
+     * 将 115 详情接口返回的 JSON 对象转为 FileItemResult 对象
      *
-     * @param jsonObject    JSON 对象
-     * @return              FileItemResult 对象
+     * @param   jsonObject
+     *          详情接口返回的 data 对象
+     *
+     * @param   storagePath
+     *          包含用户根目录、不含 basePath 的文件路径
+     *
+     * @param   folderPath
+     *          返回结果中的 path
+     *
+     * @return  FileItemResult 对象
      */
-    private FileItemResult itemJsonToFileItem(JSONObject jsonObject, String folderPath) {
+    private FileItemResult itemJsonToFileItem(JsonNode jsonObject, String storagePath, String folderPath) {
         FileItemResult fileItemResult = new FileItemResult();
-        fileItemResult.setName(jsonObject.getString("file_name"));
-        // 字符型转为 Long 字节型
-        String size = jsonObject.getString("size");
-        fileItemResult.setSize(FileSizeConverter.convertFileSizeToBytes(size));
-        fileItemResult.setTime(new Date(jsonObject.getLong("utime") * 1000));
+        fileItemResult.setName(jsonObject.get("file_name").asText());
+        JsonNode sizeBytes = jsonObject.get("size_byte");
+        if (sizeBytes == null || !sizeBytes.isIntegralNumber() || !sizeBytes.canConvertToLong() || sizeBytes.longValue() < 0) {
+            throw new SystemException("115 文件详情的 size_byte 必须为非负长整数，file_id: " + jsonObject.path("file_id").asText());
+        }
+        fileItemResult.setSize(sizeBytes.longValue());
+        fileItemResult.setTime(new Date(jsonObject.get("utime").asLong() * 1000));
 
-        String fullPath = StringUtils.concat(param.getBasePath(), getCurrentUserBasePath(), folderPath, fileItemResult.getName());
-
-        if (Objects.equals(jsonObject.getString("file_category"), FC_FILE)) {
+        if (Objects.equals(jsonObject.get("file_category").asText(), FC_FILE)) {
             fileItemResult.setType(FileTypeEnum.FILE);
-            idCacheService.putFileId(fullPath, jsonObject.getString("file_id"));
 
-            String pickCode = jsonObject.getString("pick_code");
-            fileItemResult.setUrl(getProxyDownloadUrlByPickCode(fullPath, pickCode));
+            if (shouldGenerateFileDownloadUrl()) {
+                String pickCode = jsonObject.get("pick_code").asText();
+                fileItemResult.setUrl(getProxyDownloadUrlByPickCode(storagePath, pickCode));
+            }
         } else {
             fileItemResult.setType(FileTypeEnum.FOLDER);
-            idCacheService.putPathId(fullPath, jsonObject.getString("file_id"));
         }
         fileItemResult.setPath(folderPath);
         return fileItemResult;
+    }
+
+    /**
+     * 优先使用 thumb 图片缩略图，缺省时使用 v_img 视频分辨率图标。是否展示由缩略图服务按开关和下载权限决定。
+     *
+     * @param   jsonObject
+     *          列表接口返回的文件项
+     * @return  缩略图地址；两个字段都为空时返回 null
+     */
+    private static String getListThumbnailUrl(JsonNode jsonObject) {
+        String thumbnailUrl = jsonObject.path("thumb").asText("");
+        if (thumbnailUrl.isBlank()) {
+            thumbnailUrl = jsonObject.path("v_img").asText("");
+        }
+        return thumbnailUrl.isBlank() ? null : thumbnailUrl;
+    }
+
+    @Override
+    public void destroy() {
+        downloadUrls.clear();
+        if (idCacheService != null) {
+            idCacheService.clear();
+        }
     }
 
 }

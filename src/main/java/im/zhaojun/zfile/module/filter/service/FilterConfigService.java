@@ -1,27 +1,23 @@
 package im.zhaojun.zfile.module.filter.service;
 
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.CollectionUtils;
 import im.zhaojun.zfile.core.util.FileUtils;
-import im.zhaojun.zfile.core.util.PatternMatcherUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
-import im.zhaojun.zfile.module.filter.mapper.FilterConfigMapper;
 import im.zhaojun.zfile.module.filter.model.entity.FilterConfig;
+import im.zhaojun.zfile.module.filter.model.enums.FilterConfigHiddenModeEnum;
 import im.zhaojun.zfile.module.storage.event.StorageSourceCopyEvent;
 import im.zhaojun.zfile.module.storage.event.StorageSourceDeleteEvent;
 import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
+import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
+import im.zhaojun.zfile.module.storage.service.StorageRuleMatcher;
 import im.zhaojun.zfile.module.user.service.UserStorageSourceService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.aop.framework.AopContext;
-import org.springframework.beans.BeanUtils;
-import org.springframework.cache.annotation.CacheConfig;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
-import org.springframework.cache.annotation.Caching;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -31,11 +27,13 @@ import java.util.List;
  */
 @Slf4j
 @Service
-@CacheConfig(cacheNames = "filterConfig")
 public class FilterConfigService {
 
     @Resource
-    private FilterConfigMapper filterConfigMapper;
+    private FilterConfigQueryService filterConfigQueryService;
+
+    @Resource
+    private FilterConfigCommandService filterConfigCommandService;
 
     @Resource
     private UserStorageSourceService userStorageSourceService;
@@ -48,45 +46,19 @@ public class FilterConfigService {
      *
      * @return  存储源过滤规则配置列表
      */
-    @Cacheable(key = "'filter-base-' + #storageId",
-            condition = "#storageId != null")
     public List<FilterConfig> findByStorageId(Integer storageId) {
-        return filterConfigMapper.findByStorageId(storageId);
+        return filterConfigQueryService.findByStorageId(storageId);
+    }
+
+    private List<FilterConfig> findByStorageIdAndMode(Integer storageId, FilterConfigHiddenModeEnum mode) {
+        return findByStorageId(storageId).stream()
+                .filter(filterConfig -> filterConfig.getMode() == mode)
+                .toList();
     }
 
 
     /**
-     * 获取所有类型为禁止访问的过滤规则
-     *
-     * @param   storageId
-     *          存储 ID
-     *
-     * @return  禁止访问的过滤规则列表
-     */
-    @Cacheable(key = "'filter-inaccessible-' + #storageId",
-            condition = "#storageId != null")
-    public List<FilterConfig> findByStorageIdAndInaccessible(Integer storageId) {
-        return filterConfigMapper.findByStorageIdAndInaccessible(storageId);
-    }
-
-
-    /**
-     * 获取所有类型为禁止下载的过滤规则
-     *
-     * @param   storageId
-     *          存储 ID
-     *
-     * @return  禁止下载的过滤规则列表
-     */
-    @Cacheable(key = "'filter-disable-download-' + #storageId",
-            condition = "#storageId != null")
-    public List<FilterConfig> findByStorageIdAndDisableDownload(Integer storageId) {
-        return filterConfigMapper.findByStorageIdAndDisableDownload(storageId);
-    }
-
-
-    /**
-     * 批量保存存储源过滤规则配置, 会先删除之前的所有配置(在事务中运行)
+     * 批量保存存储源过滤规则配置
      *
      * @param   storageId
      *          存储源 ID
@@ -94,22 +66,8 @@ public class FilterConfigService {
      * @param   filterConfigList
      *          存储源过滤规则配置列表
      */
-    @Transactional(rollbackFor = Exception.class)
     public void batchSave(Integer storageId, List<FilterConfig> filterConfigList) {
-        ((FilterConfigService) AopContext.currentProxy()).deleteByStorageId(storageId);
-        log.info("更新存储源 ID 为 {} 的过滤规则 {} 条", storageId, filterConfigList.size());
-
-        for (FilterConfig filterConfig : filterConfigList) {
-            filterConfig.setId(null);
-            filterConfig.setStorageId(storageId);
-            filterConfigMapper.insert(filterConfig);
-
-            if (log.isDebugEnabled()) {
-                log.debug("新增过滤规则, 存储源 ID: {}, 表达式: {}, 描述: {}, 隐藏模式: {}",
-                        filterConfig.getStorageId(), filterConfig.getExpression(),
-                        filterConfig.getDescription(), filterConfig.getMode().getValue());
-            }
-        }
+        filterConfigCommandService.batchSave(storageId, filterConfigList);
     }
 
 
@@ -119,15 +77,8 @@ public class FilterConfigService {
      * @param   storageId
      *          存储源 ID
      */
-    @Caching(evict = {
-            @CacheEvict(key = "'filter-base-' + #storageId"),
-            @CacheEvict(key = "'filter-inaccessible-' + #storageId"),
-            @CacheEvict(key = "'filter-disable-download-' + #storageId")
-    })
     public int deleteByStorageId(Integer storageId) {
-        int deleteSize = filterConfigMapper.deleteByStorageId(storageId);
-        log.info("删除存储源 ID 为 {} 的过滤规则 {} 条", storageId, deleteSize);
-        return deleteSize;
+        return filterConfigCommandService.deleteByStorageId(storageId);
     }
 
     /**
@@ -139,7 +90,7 @@ public class FilterConfigService {
     @EventListener
     public void onStorageSourceDelete(StorageSourceDeleteEvent storageSourceDeleteEvent) {
         Integer storageId = storageSourceDeleteEvent.getId();
-        int updateRows = ((FilterConfigService) AopContext.currentProxy()).deleteByStorageId(storageId);
+        int updateRows = deleteByStorageId(storageId);
         if (log.isDebugEnabled()) {
             log.debug("删除存储源 [id {}, name: {}, type: {}] 时，关联删除存储源过滤条件设置 {} 条",
                     storageId,
@@ -151,7 +102,7 @@ public class FilterConfigService {
     }
 
     /**
-     * 判断访问的路径是否是不允许访问的
+     * 判断请求的路径本身是否命中禁止访问规则；下级路径是否受限由规则的匹配范围决定.
      *
      * @param   storageId
      *          存储源 ID
@@ -159,15 +110,16 @@ public class FilterConfigService {
      * @param   path
      *          请求路径
      *
+     * @return  是否禁止访问
      */
     public boolean checkFileIsInaccessible(Integer storageId, String path) {
-        List<FilterConfig> filterConfigList = ((FilterConfigService) AopContext.currentProxy()).findByStorageIdAndInaccessible(storageId);
+        List<FilterConfig> filterConfigList = findByStorageIdAndMode(storageId, FilterConfigHiddenModeEnum.INACCESSIBLE);
         return testPattern(storageId, filterConfigList, path);
     }
 
 
     /**
-     * 指定存储源下的文件名称, 根据过滤表达式判断是否会显示, 如果符合任意一条表达式, 表示隐藏则返回 true, 反之表示不隐藏则返回 false.
+     * 文件名命中任一生效的隐藏规则时返回 true.
      *
      * @param   storageId
      *          存储源 ID
@@ -175,93 +127,87 @@ public class FilterConfigService {
      * @param   fileName
      *          文件名
      *
-     * @return  是否是隐藏文件夹
+     * @return  是否隐藏
      */
     public boolean checkFileIsHidden(Integer storageId, String fileName) {
-        List<FilterConfig> filterConfigList = ((FilterConfigService) AopContext.currentProxy()).findByStorageId(storageId);
+        List<FilterConfig> filterConfigList = findByStorageId(storageId);
         return testPattern(storageId, filterConfigList, fileName);
     }
 
 
+    public List<FileItemResult> filterHiddenItems(Integer storageId, List<FileItemResult> items) {
+        if (CollectionUtils.isEmpty(items)) {
+            return items;
+        }
+        List<FilterConfig> rules = findByStorageId(storageId);
+        if (skipFilters(storageId, rules)) {
+            return items;
+        }
+        return items.stream().filter(item -> !matches(storageId, rules, item.getFullPath())).toList();
+    }
+
     /**
-     * 指定存储源下的文件名称, 根据过滤表达式判断文件名和所在路径是否禁止下载, 如果符合任意一条表达式, 则返回 true, 反之则返回 false.
+     * 判断文件是否禁止下载.
+     * 文件完整路径或其直接上级目录命中禁止下载规则，或文件完整路径命中禁止访问规则时返回 true；
+     * 上级目录只检查禁止下载规则，用于兼容按目录本身配置禁止下载的既有规则.
      *
      * @param   storageId
      *          存储源 ID
      *
      * @param   fileName
-     *          文件名
+     *          文件完整路径
      *
-     * @return  是否显示
+     * @return  是否禁止下载
      */
     public boolean checkFileIsDisableDownload(Integer storageId, String fileName) {
-        List<FilterConfig> filterConfigList = ((FilterConfigService) AopContext.currentProxy()).findByStorageIdAndDisableDownload(storageId);
+        List<FilterConfig> disableDownloadList = findByStorageIdAndMode(storageId, FilterConfigHiddenModeEnum.DISABLE_DOWNLOAD);
         String filePath = FileUtils.getParentPath(fileName);
-        if (StringUtils.isEmpty(filePath)) {
-            return testPattern(storageId, filterConfigList, fileName);
-        } else {
-            return testPattern(storageId, filterConfigList, fileName) || testPattern(storageId, filterConfigList, filePath);
+        if (testPattern(storageId, disableDownloadList, fileName)
+                || (StringUtils.isNotEmpty(filePath) && testPattern(storageId, disableDownloadList, filePath))) {
+            return true;
         }
+        return testPattern(storageId, findByStorageIdAndMode(storageId, FilterConfigHiddenModeEnum.INACCESSIBLE), fileName);
     }
 
 
     /**
-     * 根据规则表达式和测试字符串进行匹配，如测试字符串和其中一个规则匹配上，则返回 true，反之返回 false。
+     * 根据规则表达式和测试字符串进行匹配，仅在有效期内的规则参与匹配，命中任一规则返回 true。
+     * 规则列表为空，或当前用户拥有 IGNORE_HIDDEN 权限时，直接返回 false。
+     *
+     * @param   storageId
+     *          存储源 ID
      *
      * @param   patternList
      *          规则列表
      *
      * @param   test
-     *
      *          测试字符串
      *
-     * @return  是否显示
+     * @return  是否匹配任一生效规则
+     *
+     * @throws  BizException
+     *          规则表达式无法匹配，见 {@link StorageRuleMatcher}
      */
     private boolean testPattern(Integer storageId, List<FilterConfig> patternList, String test) {
-        // 如果规则列表为空, 则表示不需要过滤, 直接返回 false
-        if (CollectionUtils.isEmpty(patternList)) {
-            if (log.isDebugEnabled()) {
-                log.debug("过滤规则列表为空, 存储源 ID: {}, 测试字符串: {}", storageId, test);
-            }
+        return !skipFilters(storageId, patternList) && matches(storageId, patternList, test);
+    }
+
+    private boolean skipFilters(Integer storageId, List<FilterConfig> patternList) {
+        return CollectionUtils.isEmpty(patternList)
+                || userStorageSourceService.hasCurrentUserStorageOperatorPermission(storageId, FileOperatorTypeEnum.IGNORE_HIDDEN);
+    }
+
+    private boolean matches(Integer storageId, List<FilterConfig> patternList, String test) {
+        int matched = StorageRuleMatcher.firstMatchIndex(patternList, filterConfig -> test, new Date(),
+                "存储源 " + storageId + " 的过滤规则");
+        if (matched < 0) {
             return false;
         }
-
-        // 判断是否需要忽略文件隐藏校验
-        boolean isIgnoreHidden = userStorageSourceService.hasCurrentUserStorageOperatorPermission(storageId, FileOperatorTypeEnum.IGNORE_HIDDEN);
-        if (isIgnoreHidden) {
-            if (log.isDebugEnabled()) {
-                log.debug("权限配置忽略过滤规则, 存储源 ID: {}, 测试字符串: {}", storageId, test);
-            }
-            return false;
+        if (log.isDebugEnabled()) {
+            log.debug("存储源 {} 过滤文件测试表达式: {}, 测试字符串: {}, 命中规则", storageId,
+                    patternList.get(matched).getExpression(), test);
         }
-
-        // 校验表达式
-        for (FilterConfig filterConfig : patternList) {
-            String expression = filterConfig.getExpression();
-
-            if (StringUtils.isEmpty(expression)) {
-                if (log.isDebugEnabled()) {
-                    log.debug("存储源 {} 过滤文件测试表达式: {}, 测试字符串: {}, 表达式为空，跳过该规则校验", storageId, expression, test);
-                }
-                continue;
-            }
-
-            try {
-                boolean match = PatternMatcherUtils.testCompatibilityGlobPattern(expression, test);
-
-                if (log.isDebugEnabled()) {
-                    log.debug("存储源 {} 过滤文件测试表达式: {}, 测试字符串: {}, 匹配结果: {}", storageId, expression, test, match);
-                }
-
-                if (match) {
-                    return true;
-                }
-            } catch (Exception e) {
-                log.error("存储源 {} 过滤文件测试表达式: {}, 测试字符串: {}, 匹配异常，跳过该规则.", storageId, expression, test, e);
-            }
-        }
-
-        return false;
+        return true;
     }
 
     /**
@@ -275,15 +221,8 @@ public class FilterConfigService {
         Integer fromId = storageSourceCopyEvent.getFromId();
         Integer newId = storageSourceCopyEvent.getNewId();
 
-        List<FilterConfig> filterConfigList = ((FilterConfigService) AopContext.currentProxy()).findByStorageId(fromId);
-
-        filterConfigList.forEach(filterConfig -> {
-            FilterConfig newFilterConfig = new FilterConfig();
-            BeanUtils.copyProperties(filterConfig, newFilterConfig);
-            newFilterConfig.setId(null);
-            newFilterConfig.setStorageId(newId);
-            filterConfigMapper.insert(newFilterConfig);
-        });
+        List<FilterConfig> filterConfigList = findByStorageId(fromId);
+        filterConfigCommandService.copyToStorageId(newId, filterConfigList);
 
         log.info("复制存储源 ID 为 {} 的存储源过滤条件设置到存储源 ID 为 {} 成功, 共 {} 条", fromId, newId, filterConfigList.size());
     }

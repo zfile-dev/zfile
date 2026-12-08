@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <title>{{title}}</title>
+    <script>
+        let theme;
+        try { theme = localStorage.getItem('vueuse-color-scheme'); } catch {}
+        if (theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) {
+            document.documentElement.classList.add('dark');
+        }
+    </script>
+    <style>
+        :root {
+            --primary-color: #3b82f6;
+            --success-color: #10b981;
+            --error-color: #ef4444;
+            --text-main: #1f2937;
+            --text-secondary: #6b7280;
+            --bg-page: #f3f4f6;
+            --bg-card: #ffffff;
+            --bg-input: #f9fafb;
+            --border-color: #e5e7eb;
+            --radius-md: 0.5rem;
+            --radius-lg: 0.75rem;
+            --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+            --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        }
+
+        :root.dark {
+            color-scheme: dark;
+            --primary-color: #60a5fa;
+            --success-color: #34d399;
+            --error-color: #fb7185;
+            --text-main: #e5e7eb;
+            --text-secondary: #aaaeb7;
+            --bg-page: #141414;
+            --bg-card: #202124;
+            --bg-input: #292a2e;
+            --border-color: #45474e;
+        }
+        .dark .tips { background-color: #1e304a; color: #c5dcff; }
+        .dark .tips a { color: var(--primary-color); }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--bg-page);
+            color: var(--text-main);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+            line-height: 1.5;
+        }
+
+        /* 卡片容器 */
+        .card {
+            background: var(--bg-card);
+            width: 100%;
+            max-width: 800px;
+            border-radius: var(--radius-lg);
+            box-shadow: var(--shadow-lg);
+            overflow: hidden;
+            border: 1px solid var(--border-color);
+        }
+
+        /* 头部区域 */
+        .card-header {
+            padding: 2rem 2rem 1rem;
+            text-align: center;
+            border-bottom: 1px solid transparent;
+        }
+        
+        .page-title {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--text-main);
+            margin-bottom: 0.5rem;
+        }
+
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.25rem 0.75rem;
+            border-radius: 9999px;
+            font-size: 0.875rem;
+            font-weight: 500;
+            background-color: var(--bg-input);
+            color: var(--text-secondary);
+        }
+        
+        /* 状态HTML注入容器样式的修正，使其更美观 */
+        .status-badge span { display: inline-block; }
+        /* 适配注入的HTML中的颜色类 */
+        .text-success { color: var(--success-color) !important; font-weight: 600; }
+        .text-error { color: var(--error-color) !important; font-weight: 600; }
+
+        /* 内容区域 */
+        .card-body {
+            padding: 1rem 2rem 2rem;
+        }
+
+        /* 表单组 */
+        .form-group { margin-bottom: 1.5rem; }
+        .form-label {
+            display: block;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--text-main);
+            margin-bottom: 0.5rem;
+        }
+
+        /* 输入框组合 (Input Group) */
+        .input-group {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+        .form-input {
+            width: 100%;
+            padding: 0.75rem 1rem;
+            padding-right: 3rem; /* 为复制按钮留空 */
+            background-color: var(--bg-input);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            font-family: var(--font-mono);
+            font-size: 0.875rem;
+            color: var(--text-main);
+            transition: all 0.2s;
+        }
+        .form-input:focus {
+            outline: none;
+            border-color: var(--primary-color);
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+            background-color: var(--bg-card);
+        }
+        
+        /* 复制按钮 */
+        .btn-copy {
+            position: absolute;
+            right: 0.5rem;
+            top: 50%;
+            transform: translateY(-50%);
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            padding: 0.25rem;
+            border-radius: 0.25rem;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: color 0.2s;
+        }
+        .btn-copy:hover { color: var(--primary-color); background-color: rgba(0,0,0,0.05); }
+        .btn-copy svg { width: 1.25rem; height: 1.25rem; }
+        
+        /* 复制成功的状态类 */
+        .btn-copy.copied { color: var(--success-color); }
+        .btn-copy.copied svg { display: none; }
+        .btn-copy.copied::after { content: '✓'; width: 1.25rem; line-height: 1.25rem; font-size: 1.25rem; }
+
+        /* 调试详情开关 */
+        .debug-toggle {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            padding: 1rem 0;
+            margin-top: 1rem;
+            border-top: 1px dashed var(--border-color);
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+            cursor: pointer;
+            transition: color 0.2s;
+            user-select: none;
+        }
+        .debug-toggle:hover { color: var(--primary-color); }
+        .debug-toggle svg { width: 1rem; height: 1rem; margin-left: 0.5rem; transition: transform 0.3s; }
+        .debug-toggle.open svg { transform: rotate(180deg); }
+
+        /* 调试详情区域 */
+        .debug-section {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.3s ease-out;
+            background-color: var(--bg-input);
+            border-radius: var(--radius-md);
+            margin-top: 0;
+        }
+        .debug-section.open {
+            margin-top: 1rem;
+            /* JS 将动态设置 max-height */
+            border: 1px solid var(--border-color);
+        }
+        
+        .debug-content { padding: 1.5rem; }
+
+        .form-textarea {
+            width: 100%;
+            min-height: 150px;
+            padding: 0.75rem;
+            font-family: var(--font-mono);
+            font-size: 0.75rem;
+            line-height: 1.4;
+            background-color: #1e293b; /* 代码块深色背景 */
+            color: #e2e8f0;
+            border-radius: var(--radius-md);
+            border: 1px solid var(--text-secondary);
+            resize: vertical;
+        }
+
+        /* 提示文字 */
+        .tips {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            margin-bottom: 1.5rem;
+            background-color: #eff6ff;
+            color: #1e40af;
+            padding: 0.75rem;
+            border-radius: var(--radius-md);
+            border-left: 4px solid #3b82f6;
+        }
+        .tips a { color: #2563eb; text-decoration: underline; }
+
+        /* 响应式调整 */
+        @media (max-width: 640px) {
+            body { padding: 1rem; align-items: flex-start; }
+            .card-header { padding: 1.5rem 1.5rem 0.5rem; }
+            .card-body { padding: 1rem 1.5rem 1.5rem; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <div class="card-header">
+        <div class="page-title">{{title}}</div>
+        <div class="status-badge">
+            {{statusHtml}}
+        </div>
+    </div>
+
+    <div class="card-body">
+        <!-- 核心 Token 区域 -->
+        <div class="form-group">
+            <label for="accessToken" class="form-label">Access Token</label>
+            <div class="input-group">
+                <input type="text" id="accessToken" value="{{accessToken}}" class="form-input" readonly onclick="this.select()">
+                <button class="btn-copy" onclick="copyToClipboard('accessToken', this)" title="点击复制">
+                    <!-- Copy Icon -->
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="refreshToken" class="form-label">Refresh Token</label>
+            <div class="input-group">
+                <input type="text" id="refreshToken" value="{{refreshToken}}" class="form-input" readonly onclick="this.select()">
+                <button class="btn-copy" onclick="copyToClipboard('refreshToken', this)" title="点击复制">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <div id="authorizationExport" data-expires-at="{{expiresAt}}" hidden>
+            <button type="button" class="result-copy" onclick="copyAuthorizationResult(this)">复制完整授权结果</button>
+            <textarea id="authorizationResult" class="form-input" readonly hidden aria-label="完整授权结果"></textarea>
+        </div>
+
+        <div id="copyFeedback" role="status"></div>
+
+        <!-- 调试信息开关 -->
+        <div class="debug-toggle" onclick="toggleDebug()">
+            <span>高级详情 / 调试信息</span>
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+        </div>
+
+        <!-- 调试详情折叠区 -->
+        <div id="debugSection" class="debug-section">
+            <div class="debug-content">
+                <div class="tips">
+                    如有问题，请将下方信息截图发送给开发者，GitHub Issue: <a target="_blank" rel="noopener noreferrer" href="https://github.com/zfile-dev/zfile/issues">zfile-dev/zfile</a>
+                </div>
+
+                <div class="form-group">
+                    <label for="clientId" class="form-label">Client ID</label>
+                    <div class="input-group">
+                        <input type="text" id="clientId" value="{{clientId}}" class="form-input" readonly>
+                        <button class="btn-copy" onclick="copyToClipboard('clientId', this)">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="clientSecret" class="form-label">Client Secret</label>
+                    <div class="input-group">
+                        <input type="text" id="clientSecret" value="{{clientSecret}}" class="form-input" readonly>
+                        <button class="btn-copy" onclick="copyToClipboard('clientSecret', this)">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="redirectUri" class="form-label">Redirect URI</label>
+                    <div class="input-group">
+                        <input type="text" id="redirectUri" value="{{redirectUri}}" class="form-input" readonly>
+                        <button class="btn-copy" onclick="copyToClipboard('redirectUri', this)">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="body" class="form-label">Response Body (Raw)</label>
+                    <div style="position: relative;">
+                        <textarea id="body" class="form-textarea" readonly>{{body}}</textarea>
+                        <button class="btn-copy" style="top: 1.5rem; right: 0.5rem; background: rgba(255,255,255,0.1); color: #fff;" onclick="copyToClipboard('body', this)">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    async function copyToClipboard(elementId, button) {
+        const input = document.getElementById(elementId);
+        const feedback = document.getElementById('copyFeedback');
+        const label = input.labels[0]?.textContent || elementId;
+        let copied = false;
+        try {
+            await navigator.clipboard.writeText(input.value);
+            copied = true;
+        } catch {
+            input.focus();
+            input.select();
+            try { copied = document.execCommand('copy'); } catch {}
+        }
+        feedback.textContent = copied ? label + ' 已复制' : '请选中 ' + label + '，手动复制';
+        button.classList.toggle('copied', copied);
+        if (copied) setTimeout(() => button.classList.remove('copied'), 2000);
+    }
+
+    async function copyAuthorizationResult(button) {
+        const result = {
+            accessToken: document.getElementById('accessToken').value,
+            refreshToken: document.getElementById('refreshToken').value
+        };
+        const expiresAt = document.getElementById('authorizationExport').dataset.expiresAt;
+        if (expiresAt) result.expiresAt = Number(expiresAt);
+        const input = document.getElementById('authorizationResult');
+        input.value = JSON.stringify(result);
+        try {
+            await navigator.clipboard.writeText(input.value);
+            button.textContent = '授权结果已复制';
+        } catch {
+            input.hidden = false;
+            input.focus();
+            input.select();
+            button.textContent = '请按 Ctrl+C / ⌘C 复制';
+        }
+    }
+
+    document.getElementById('authorizationExport').hidden = !document.getElementById('accessToken').value || !document.getElementById('refreshToken').value;
+
+    function toggleDebug() {
+        const section = document.getElementById('debugSection');
+        const toggleBtn = document.querySelector('.debug-toggle');
+        
+        toggleBtn.classList.toggle('open');
+        section.classList.toggle('open');
+        
+        if (section.classList.contains('open')) {
+            section.style.maxHeight = section.scrollHeight + "px";
+        } else {
+            section.style.maxHeight = null;
+        }
+    }
+
+    // AccessToken 为空时授权失败，自动展开调试详情
+    window.onload = function() {
+        if (!document.getElementById('accessToken').value) {
+            setTimeout(toggleDebug, 300);
+        }
+    }
+</script>
+</body>
+</html>

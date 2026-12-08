@@ -5,9 +5,7 @@ import com.baomidou.mybatisplus.annotation.IEnum;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
-
-import java.util.HashMap;
-import java.util.Map;
+import lombok.Getter;
 
 /**
  * 存储源类型枚举
@@ -15,6 +13,7 @@ import java.util.Map;
  * @author zhaojun
  */
 @JsonFormat(shape = JsonFormat.Shape.OBJECT)
+@Getter
 public enum StorageTypeEnum implements IEnum {
 
     /**
@@ -27,6 +26,7 @@ public enum StorageTypeEnum implements IEnum {
     UPYUN("upyun", "又拍云 USS"),
     FTP("ftp", "FTP"),
     SFTP("sftp", "SFTP"),
+    SMB("smb", "SMB"),
     HUAWEI("huawei", "华为云 OBS"),
     MINIO("minio", "MINIO"),
     S3("s3", "S3通用协议"),
@@ -37,15 +37,9 @@ public enum StorageTypeEnum implements IEnum {
     GOOGLE_DRIVE("google-drive", "Google Drive"),
     QINIU("qiniu", "七牛云 KODO"),
     DOGE_CLOUD("doge-cloud", "多吉云"),
-    OPEN115("open115", "115");
-
-    private static final Map<String, StorageTypeEnum> ENUM_MAP = new HashMap<>();
-
-    static {
-        for (StorageTypeEnum type : StorageTypeEnum.values()) {
-            ENUM_MAP.put(type.getKey(), type);
-        }
-    }
+    RAIN_CLOUD("rain-cloud", "雨云"),
+    OPEN115("open115", "115"),
+    BAIDU_NETDISK("baidu-netdisk", "百度网盘");
 
     @Schema(title = "存储源类型枚举 Key", example = "aliyun")
     @EnumValue
@@ -59,16 +53,43 @@ public enum StorageTypeEnum implements IEnum {
         this.description = description;
     }
 
-    public String getKey() {
-        return key;
-    }
-
-    public String getDescription() {
-        return description;
-    }
-
     @JsonIgnore
     public String getValue() {
         return key;
     }
+
+    /**
+     * 是否通过 OAuth 授权、以访问令牌和刷新令牌连接。
+     *
+     * @return  OAuth 令牌型存储源返回 true
+     */
+    @JsonIgnore
+    public boolean isOAuthToken() {
+        return switch (this) {
+            case ONE_DRIVE, ONE_DRIVE_CHINA, SHAREPOINT_DRIVE, SHAREPOINT_DRIVE_CHINA, GOOGLE_DRIVE, BAIDU_NETDISK, OPEN115 ->
+                    true;
+            default -> false;
+        };
+    }
+
+    /**
+     * 上传是否只能经服务端中转，这类存储源不提供关闭代理上传的选项。
+     *
+     * @return  必须代理上传时返回 true
+     */
+    @JsonIgnore
+    public boolean isProxyUploadMandatory() {
+        return this == GOOGLE_DRIVE || this == BAIDU_NETDISK || this == OPEN115;
+    }
+
+    /**
+     * 下载是否只能经服务端中转，这类存储源不提供关闭代理下载的选项。
+     *
+     * @return  必须代理下载时返回 true
+     */
+    @JsonIgnore
+    public boolean isProxyDownloadMandatory() {
+        return this == GOOGLE_DRIVE || this == BAIDU_NETDISK;
+    }
+
 }

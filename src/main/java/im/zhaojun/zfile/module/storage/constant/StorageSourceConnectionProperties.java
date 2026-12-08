@@ -12,4 +12,9 @@ public class StorageSourceConnectionProperties {
      */
     public static final int DEFAULT_CONNECTION_TIMEOUT_MILLIS = DEFAULT_CONNECTION_TIMEOUT_SECONDS * 1000;
 
+    /**
+     * 默认读取超时时间(秒)
+     */
+    public static final int DEFAULT_READ_TIMEOUT_SECONDS = 10;
+
 }

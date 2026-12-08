@@ -2,7 +2,6 @@ package im.zhaojun.zfile.core.util;
 
 import cn.hutool.core.text.StrSplitter;
 import jakarta.annotation.Nullable;
-import org.apache.commons.lang3.StringUtils;
 
 import java.util.Collection;
 import java.util.List;
@@ -15,25 +14,9 @@ import java.util.List;
 public class CharSequenceUtil implements CharPool {
 
     /**
-     * 找不到索引时的返回值
-     */
-    public static final int INDEX_NOT_FOUND = -1;
-
-    /**
-     * 字符串常量：{@code "null"} <br>
-     * 注意：{@code "null" != null}
-     */
-    public static final String NULL = "null";
-
-    /**
      * 字符串常量：空字符串 {@code ""}
      */
-    public static final String EMPTY = "";
-
-    /**
-     * 字符串常量：空格符 {@code " "}
-     */
-    public static final String SPACE = " ";
+    private static final String EMPTY = "";
 
 
     /**
@@ -57,7 +40,7 @@ public class CharSequenceUtil implements CharPool {
      *
      * @return  字符串
      */
-    public static String str(final @Nullable CharSequence cs) {
+    private static String str(final @Nullable CharSequence cs) {
         return null == cs ? null : cs.toString();
     }
 
@@ -89,18 +72,7 @@ public class CharSequenceUtil implements CharPool {
 
 
     /**
-     * <p>指定字符串数组中的元素，是否全部为空字符串。</p>
-     * <p>如果指定的字符串数组的长度为 0，或者所有元素都是空字符串，则返回 true。</p>
-     * <br>
-     *
-     * <p>例：</p>
-     * <ul>
-     *     <li>{@code CharSequenceUtil.isAllEmpty()                  // true}</li>
-     *     <li>{@code CharSequenceUtil.isAllEmpty("", null)          // true}</li>
-     *     <li>{@code CharSequenceUtil.isAllEmpty("123", "")         // false}</li>
-     *     <li>{@code CharSequenceUtil.isAllEmpty("123", "abc")      // false}</li>
-     *     <li>{@code CharSequenceUtil.isAllEmpty(" ", "\t", "\n")   // false}</li>
-     * </ul>
+     * 判断是否全部为 null 或空串；数组为 null 或无元素时返回 true，纯空白字符串不算空串。
      *
      * @param   strs
      *          字符串列表
@@ -121,18 +93,7 @@ public class CharSequenceUtil implements CharPool {
     }
 
     /**
-     * <p>是否包含空字符串。</p>
-     * <p>如果指定的字符串数组的长度为 0，或者其中的任意一个元素是空字符串，则返回 true。</p>
-     * <br>
-     *
-     * <p>例：</p>
-     * <ul>
-     *     <li>{@code CharSequenceUtil.hasEmpty()                  // true}</li>
-     *     <li>{@code CharSequenceUtil.hasEmpty("", null)          // true}</li>
-     *     <li>{@code CharSequenceUtil.hasEmpty("123", "")         // true}</li>
-     *     <li>{@code CharSequenceUtil.hasEmpty("123", "abc")      // false}</li>
-     *     <li>{@code CharSequenceUtil.hasEmpty(" ", "\t", "\n")   // false}</li>
-     * </ul>
+     * 判断是否包含 null 或空串；数组为 null 或无元素时也返回 true，纯空白字符串不算空串。
      *
      * @param   strs
      *          字符串列表
@@ -154,31 +115,7 @@ public class CharSequenceUtil implements CharPool {
 
 
     /**
-     * <p>指定字符串数组中的元素，是否都不为空字符串。</p>
-     * <p>如果指定的字符串数组的长度不为 0，或者所有元素都不是空字符串，则返回 true。</p>
-     * <br>
-     *
-     * <p>例：</p>
-     * <ul>
-     *     <li>{@code CharSequenceUtil.isAllNotEmpty()                  // false}</li>
-     *     <li>{@code CharSequenceUtil.isAllNotEmpty("", null)          // false}</li>
-     *     <li>{@code CharSequenceUtil.isAllNotEmpty("123", "")         // false}</li>
-     *     <li>{@code CharSequenceUtil.isAllNotEmpty("123", "abc")      // true}</li>
-     *     <li>{@code CharSequenceUtil.isAllNotEmpty(" ", "\t", "\n")   // true}</li>
-     * </ul>
-     *
-     * @param   args
-     *          字符串数组
-     *
-     * @return  所有字符串是否都不为为空白
-     */
-    public static boolean isAllNotEmpty(final @Nullable CharSequence... args) {
-        return !hasEmpty(args);
-    }
-
-
-    /**
-     * 字符串是否为空白
+     * 字符串是否为空白；null、空串或仅含空白字符时返回 true
      *
      * @param   ch
      *          要判断的字符串, 可能为 null
@@ -200,7 +137,7 @@ public class CharSequenceUtil implements CharPool {
 
 
     /**
-     * 字符串是否不为空白
+     * 字符串是否不为空白，{@link #isBlank(CharSequence)} 的取反
      *
      * @param   cs
      *          字符串
@@ -261,7 +198,7 @@ public class CharSequenceUtil implements CharPool {
      *
      * @return  是否相等
      */
-    public static boolean equals(final @Nullable CharSequence cs1,final @Nullable CharSequence cs2, boolean ignoreCase) {
+    private static boolean equals(final @Nullable CharSequence cs1, final @Nullable CharSequence cs2, boolean ignoreCase) {
         return ignoreCase ? equalsIgnoreCase(cs1, cs2) : equals(cs1, cs2);
     }
 
@@ -293,7 +230,7 @@ public class CharSequenceUtil implements CharPool {
 
 
     /**
-     * 切分字符串，如果分隔符不存在则返回原字符串
+     * 切分字符串，分隔符不存在时返回只含原字符串的列表，原字符串为空时返回空列表
      *
      * @param   str
      *          被切分的字符串
@@ -301,7 +238,7 @@ public class CharSequenceUtil implements CharPool {
      * @param   separator
      *          分隔符
      *
-     * @return  字符串
+     * @return  切分后的集合
      */
     public static List<String> split(final CharSequence str, final CharSequence separator) {
         return split(str, separator, false, false);
@@ -350,7 +287,7 @@ public class CharSequenceUtil implements CharPool {
      *
      * @return  切分后的集合
      */
-    public static List<String> split(CharSequence str, CharSequence separator, int limit, boolean isTrim, boolean ignoreEmpty) {
+    private static List<String> split(CharSequence str, CharSequence separator, int limit, boolean isTrim, boolean ignoreEmpty) {
         final String separatorStr = (null == separator) ? null : separator.toString();
         return StrSplitter.split(str, separatorStr, limit, isTrim, ignoreEmpty);
     }
@@ -396,23 +333,6 @@ public class CharSequenceUtil implements CharPool {
             }
         }
         return false;
-    }
-
-
-    /**
-     * 查找指定字符串是否包含指定字符串列表中的任意一个字符串<br>
-     * 忽略大小写
-     *
-     * @param   str
-     *          指定字符串
-     *
-     * @param   testStrs
-     *          需要检查的字符串数组
-     *
-     * @return  是否包含任意一个字符串
-     */
-    public static boolean containsAnyIgnoreCase(final @Nullable CharSequence str, final @Nullable CharSequence... testStrs) {
-        return StringUtils.containsAnyIgnoreCase(str, testStrs);
     }
 
 
@@ -496,8 +416,7 @@ public class CharSequenceUtil implements CharPool {
 
 
     /**
-     * 是否以指定字符串开头<br>
-     * 如果给定的字符串和开头字符串都为null则返回true，否则任意一个值为null返回false
+     * 同 {@link #startWith(CharSequence, CharSequence, boolean, boolean)}，不排除与前缀相等的情况。
      *
      * @param   str
      *          被监测字符串
@@ -510,19 +429,14 @@ public class CharSequenceUtil implements CharPool {
      *
      * @return  是否以指定字符串开头
      */
-    public static boolean startWith(CharSequence str, CharSequence prefix, boolean ignoreCase) {
+    private static boolean startWith(CharSequence str, CharSequence prefix, boolean ignoreCase) {
         return startWith(str, prefix, ignoreCase, false);
     }
 
 
     /**
-     * 是否以指定字符串开头<br>
-     * 如果给定的字符串和开头字符串都为 null 则返回 true，否则任意一个值为 null 返回 false<br>
-     * <pre>
-     *     CharSequenceUtil.startWith("123", "123", false, true);   -- false
-     *     CharSequenceUtil.startWith("ABCDEF", "abc", true, true); -- true
-     *     CharSequenceUtil.startWith("abc", "abc", true, true);    -- false
-     * </pre>
+     * 判断字符串是否以指定前缀开头，可忽略大小写或排除与前缀相等的情况。
+     * 任一参数为 null 时，仅在两者均为 null 且 ignoreEquals 为 false 时返回 true。
      *
      * @param   str
      *          被监测字符串
@@ -538,7 +452,7 @@ public class CharSequenceUtil implements CharPool {
      *
      * @return  是否以指定字符串开头
      */
-    public static boolean startWith(final @Nullable CharSequence str, final @Nullable CharSequence prefix, boolean ignoreCase, boolean ignoreEquals) {
+    private static boolean startWith(final @Nullable CharSequence str, final @Nullable CharSequence prefix, boolean ignoreCase, boolean ignoreEquals) {
         if (null == str || null == prefix) {
             if (ignoreEquals) {
                 return false;
@@ -573,8 +487,7 @@ public class CharSequenceUtil implements CharPool {
 
 
     /**
-     * 是否以指定字符串结尾<br>
-     * 如果给定的字符串和开头字符串都为null则返回true，否则任意一个值为null返回false
+     * 同 {@link #endWith(CharSequence, CharSequence, boolean, boolean)}，不排除与后缀相等的情况。
      *
      * @param   str
      *          被监测字符串
@@ -587,14 +500,14 @@ public class CharSequenceUtil implements CharPool {
      *
      * @return  是否以指定字符串结尾
      */
-    public static boolean endWith(final @Nullable CharSequence str, final @Nullable CharSequence suffix, boolean ignoreCase) {
+    private static boolean endWith(final @Nullable CharSequence str, final @Nullable CharSequence suffix, boolean ignoreCase) {
         return endWith(str, suffix, ignoreCase, false);
     }
 
 
     /**
-     * 是否以指定字符串结尾<br>
-     * 如果给定的字符串和开头字符串都为null则返回true，否则任意一个值为null返回false
+     * 判断字符串是否以指定后缀结尾，可忽略大小写或排除与后缀相等的情况。
+     * 任一参数为 null 时，仅在两者均为 null 且 ignoreEquals 为 false 时返回 true。
      *
      * @param   str
      *          被监测字符串
@@ -610,7 +523,7 @@ public class CharSequenceUtil implements CharPool {
      *
      * @return  是否以指定字符串结尾
      */
-    public static boolean endWith(final @Nullable CharSequence str, final @Nullable CharSequence suffix, boolean ignoreCase, boolean ignoreEquals) {
+    private static boolean endWith(final @Nullable CharSequence str, final @Nullable CharSequence suffix, boolean ignoreCase, boolean ignoreEquals) {
         if (null == str || null == suffix) {
             if (ignoreEquals) {
                 return false;
@@ -638,7 +551,7 @@ public class CharSequenceUtil implements CharPool {
      * @param   prefix
      *          前缀
      *
-     * @return  切掉后的字符串，若前缀不是 preffix， 返回原字符串
+     * @return  切掉后的字符串，若不以 prefix 开头，返回原字符串
      */
     public static String removePrefix(final @Nullable CharSequence str, final @Nullable CharSequence prefix) {
         if (isEmpty(str) || isEmpty(prefix)) {
@@ -654,7 +567,7 @@ public class CharSequenceUtil implements CharPool {
 
 
     /**
-     * 返回第一个非 {@code null} 元素
+     * 返回第一个非空串元素，{@code null} 和空串 {@code ""} 都会跳过
      *
      * @param   strs
      *          多个元素
@@ -662,7 +575,7 @@ public class CharSequenceUtil implements CharPool {
      * @param   <T>
      *          元素类型
      *
-     * @return  第一个非空元素，如果给定的数组为空或者都为空，返回{@code null}
+     * @return  第一个非空串元素，如果给定的数组为空或者元素都为 {@code null} 或空串，返回{@code null}
      */
     @SuppressWarnings("unchecked")
     public static <T extends CharSequence> T firstNonNull(T... strs) {
@@ -674,54 +587,6 @@ public class CharSequenceUtil implements CharPool {
             }
         }
         return null;
-    }
-
-
-    /**
-     * 截取分隔字符串之前的字符串，不包括分隔字符串<br>
-     * 如果给定的字符串为空串（null或""）或者分隔字符串为null，返回原字符串<br>
-     * 如果分隔字符串为空串""，则返回空串，如果分隔字符串未找到，返回原字符串，举例如下：
-     *
-     * <pre>
-     * CharSequenceUtil.subBefore(null, *, false)      = null
-     * CharSequenceUtil.subBefore("", *, false)        = ""
-     * CharSequenceUtil.subBefore("abc", "a", false)   = ""
-     * CharSequenceUtil.subBefore("abcba", "b", false) = "a"
-     * CharSequenceUtil.subBefore("abc", "c", false)   = "ab"
-     * CharSequenceUtil.subBefore("abc", "d", false)   = "abc"
-     * CharSequenceUtil.subBefore("abc", "", false)    = ""
-     * CharSequenceUtil.subBefore("abc", null, false)  = "abc"
-     * </pre>
-     *
-     * @param   string
-     *          被查找的字符串
-     *
-     * @param   separator
-     *          分隔字符串（不包括）
-     *
-     * @param   isLastSeparator
-     *          是否查找最后一个分隔字符串（多次出现分隔字符串时选取最后一个），true为选取最后一个
-     *
-     * @return  切割后的字符串
-     */
-    public static String subBefore(final @Nullable CharSequence string, final @Nullable CharSequence separator, boolean isLastSeparator) {
-        if (isEmpty(string) || separator == null) {
-            return null == string ? null : string.toString();
-        }
-
-        final String str = string.toString();
-        final String sep = separator.toString();
-        if (sep.isEmpty()) {
-            return EMPTY;
-        }
-        final int pos = isLastSeparator ? str.lastIndexOf(sep) : str.indexOf(sep);
-        if (INDEX_NOT_FOUND == pos) {
-            return str;
-        }
-        if (0 == pos) {
-            return EMPTY;
-        }
-        return str.substring(0, pos);
     }
 
 }

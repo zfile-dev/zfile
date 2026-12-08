@@ -17,11 +17,6 @@ public interface ShareLinkMapper extends BaseMapper<ShareLink> {
     ShareLink getByShareKey(@Param("shareKey") String shareKey);
 
     /**
-     * 根据用户 ID 获取分享链接列表
-     */
-    List<ShareLink> getByUserId(@Param("userId") Integer userId);
-
-    /**
      * 更新访问次数
      */
     int incrementAccessCount(@Param("shareKey") String shareKey, @Param("increment") int increment);
@@ -40,5 +35,20 @@ public interface ShareLinkMapper extends BaseMapper<ShareLink> {
      * 删除指定用户的过期分享链接
      */
     int deleteExpiredLinksByUserId(@Param("userId") Integer userId, @Param("currentTime") Date currentTime);
+
+    /**
+     * 根据分享 key 批量删除分享链接
+     */
+    int deleteByShareKeys(@Param("shareKeys") List<String> shareKeys);
+
+    /**
+     * 删除指定用户的全部分享链接（不限是否过期）
+     */
+    int deleteAllByUserId(@Param("userId") Integer userId);
+
+    /**
+     * 删除全站全部分享链接
+     */
+    int deleteAllLinks();
 
 }

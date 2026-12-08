@@ -15,7 +15,7 @@ public class UserStorageSource implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
-    @TableId(value = "id", type = IdType.INPUT)
+    @TableId(value = "id", type = IdType.AUTO)
     private Integer id;
 
     @TableField(value = "user_id")
@@ -24,11 +24,18 @@ public class UserStorageSource implements Serializable {
     @TableField(value = "storage_source_id")
     private Integer storageSourceId;
 
+    @io.swagger.v3.oas.annotations.media.Schema(description = "仅新用户默认权限可配置 ${userId}、${username}、${year}、${month}、${day}；从模板创建账号时固化路径。")
     @TableField(value = "root_path")
     private String rootPath;
 
     @TableField(value = "`enable`")
     private Boolean enable;
+
+    @TableField(value = "proxy_limit_speed")
+    private Integer proxyLimitSpeed;
+
+    @TableField(value = "proxy_upload_limit_speed")
+    private Integer proxyUploadLimitSpeed;
 
     @TableField(value = "`permissions`", typeHandler = im.zhaojun.zfile.core.config.mybatis.CollectionStrTypeHandler.class)
     private Set<String> permissions;

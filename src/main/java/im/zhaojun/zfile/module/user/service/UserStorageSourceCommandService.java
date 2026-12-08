@@ -1,0 +1,191 @@
+package im.zhaojun.zfile.module.user.service;
+
+import im.zhaojun.zfile.module.storage.cache.ZFileCacheManager;
+import im.zhaojun.zfile.module.user.mapper.UserStorageSourceMapper;
+import im.zhaojun.zfile.module.user.model.entity.UserStorageSource;
+import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
+import im.zhaojun.zfile.module.log.service.AuditLogService;
+import im.zhaojun.zfile.module.log.util.AuditValueFormatter;
+import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheConfig;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static im.zhaojun.zfile.module.user.service.UserStorageSourceService.USER_STORAGE_SOURCE_CACHE_KEY;
+
+/**
+ * 用户存储源权限命令服务，负责写入与缓存失效。
+ *
+ * @author zhaojun
+ */
+@Slf4j
+@Service
+@CacheConfig(cacheNames = USER_STORAGE_SOURCE_CACHE_KEY)
+public class UserStorageSourceCommandService {
+
+    @Resource
+    private UserStorageSourceMapper userStorageSourceMapper;
+
+    @Resource
+    private ZFileCacheManager zfileCacheManager;
+
+    @Resource
+    private AuditLogService auditLogService;
+
+    /**
+     * 删除指定存储策略 ID 的存储策略权限。
+     *
+     * @param   storageId
+     *          存储策略 ID
+     * @return  删除的条数
+     */
+    @CacheEvict(allEntries = true)
+    public int deleteByStorageId(Integer storageId) {
+        int deleteSize = userStorageSourceMapper.deleteByStorageId(storageId);
+        zfileCacheManager.clearUserEnableStorageSourceCache();
+        log.info("删除存储源 ID 为 {} 的存储源用户权限 {} 条", storageId, deleteSize);
+        return deleteSize;
+    }
+
+    /**
+     * 存储源视角保存，用于编辑某个存储源不同用户的权限
+     *
+     * @param   storageId
+     *          存储源 ID
+     *
+     * @param   rows
+     *          待保存的存储源用户权限行，每行需含 userId
+     */
+    @CacheEvict(allEntries = true)
+    @Transactional(rollbackFor = Exception.class)
+    public void saveByStorageId(Integer storageId, List<UserStorageSource> rows) {
+        Set<Integer> affectedUserIds = new HashSet<>();
+        List<Map<String, Object>> changes = new ArrayList<>();
+        int insertCount = 0;
+        int updateCount = 0;
+        for (UserStorageSource row : rows) {
+            row.setStorageSourceId(storageId);
+            affectedUserIds.add(row.getUserId());
+            UserStorageSource existing = userStorageSourceMapper.getByUserIdAndStorageId(row.getUserId(), storageId);
+            appendPermissionChanges(changes, "user[" + row.getUserId() + "]", existing, row);
+            if (existing == null) {
+                row.setId(null);
+                userStorageSourceMapper.insert(row);
+                insertCount++;
+            } else {
+                row.setId(existing.getId());
+                userStorageSourceMapper.updateStoragePermissionById(row);
+                updateCount++;
+            }
+        }
+        affectedUserIds.forEach(zfileCacheManager::clearUserEnableStorageSourceCache);
+        Map<String, Object> detail = AuditValueFormatter.buildChangeDetail(changes);
+        detail.put("affectedUserIds", affectedUserIds.stream().sorted().toList());
+        detail.put("insertCount", insertCount);
+        detail.put("updateCount", updateCount);
+        auditLogService.success(AuditLogActionEnum.STORAGE_USER_PERMISSION_UPDATE, "STORAGE", storageId,
+                "存储源用户权限", "更新存储源用户权限", detail);
+        log.info("存储源视角保存用户权限完成, storageId: {}, 新增: {} 条, 更新: {} 条", storageId, insertCount, updateCount);
+    }
+
+    /**
+     * 用户视角保存，用于编辑某个用户不同存储源的权限
+     *
+     * @param   userId
+     *          用户 ID
+     *
+     * @param   rows
+     *          该用户的全量存储源权限行
+     */
+    @CacheEvict(allEntries = true)
+    @Transactional(rollbackFor = Exception.class)
+    public void syncByUserId(Integer userId, List<UserStorageSource> rows) {
+        List<UserStorageSource> safeRows = rows == null ? Collections.emptyList() : rows;
+
+        List<UserStorageSource> existingList = userStorageSourceMapper.selectByUserId(userId);
+        Map<Integer, UserStorageSource> existingByStorageId = new HashMap<>();
+        for (UserStorageSource existing : existingList) {
+            existingByStorageId.putIfAbsent(existing.getStorageSourceId(), existing);
+        }
+
+        List<Map<String, Object>> changes = new ArrayList<>();
+
+        Set<Integer> requestStorageIds = new HashSet<>();
+        int insertCount = 0;
+        int updateCount = 0;
+        for (UserStorageSource row : safeRows) {
+            row.setUserId(userId);
+            Integer storageSourceId = row.getStorageSourceId();
+            requestStorageIds.add(storageSourceId);
+            UserStorageSource existing = existingByStorageId.get(storageSourceId);
+            appendPermissionChanges(changes, "storage[" + storageSourceId + "]", existing, row);
+            if (existing == null) {
+                row.setId(null);
+                userStorageSourceMapper.insert(row);
+                insertCount++;
+            } else {
+                row.setId(existing.getId());
+                userStorageSourceMapper.updateStoragePermissionById(row);
+                updateCount++;
+            }
+        }
+
+        int deleteCount = 0;
+        for (UserStorageSource existing : existingList) {
+            if (!requestStorageIds.contains(existing.getStorageSourceId())) {
+                appendPermissionChanges(changes, "storage[" + existing.getStorageSourceId() + "]", existing, null);
+                userStorageSourceMapper.deleteById(existing.getId());
+                deleteCount++;
+            }
+        }
+
+        zfileCacheManager.clearUserEnableStorageSourceCache(userId);
+        Map<String, Object> detail = AuditValueFormatter.buildChangeDetail(changes);
+        detail.put("insertCount", insertCount);
+        detail.put("updateCount", updateCount);
+        detail.put("deleteCount", deleteCount);
+        auditLogService.success(AuditLogActionEnum.STORAGE_USER_PERMISSION_UPDATE, "USER", userId,
+                "用户存储源权限", "更新用户存储源权限", detail);
+        log.info("用户视角同步存储源权限完成, userId: {}, 新增: {} 条, 更新: {} 条, 删除: {} 条",
+                userId, insertCount, updateCount, deleteCount);
+    }
+
+    private void appendPermissionChanges(List<Map<String, Object>> changes, String prefix,
+                                         UserStorageSource oldRow, UserStorageSource newRow) {
+        AuditValueFormatter.addChange(changes, prefix + ".enable", value(oldRow, UserStorageSource::getEnable),
+                value(newRow, UserStorageSource::getEnable));
+        AuditValueFormatter.addChange(changes, prefix + ".rootPath", value(oldRow, UserStorageSource::getRootPath),
+                value(newRow, UserStorageSource::getRootPath));
+        AuditValueFormatter.addChange(changes, prefix + ".permissions", sortedPermissions(oldRow),
+                sortedPermissions(newRow));
+        AuditValueFormatter.addChange(changes, prefix + ".proxyLimitSpeed",
+                value(oldRow, UserStorageSource::getProxyLimitSpeed),
+                value(newRow, UserStorageSource::getProxyLimitSpeed));
+        AuditValueFormatter.addChange(changes, prefix + ".proxyUploadLimitSpeed",
+                value(oldRow, UserStorageSource::getProxyUploadLimitSpeed),
+                value(newRow, UserStorageSource::getProxyUploadLimitSpeed));
+    }
+
+    private List<String> sortedPermissions(UserStorageSource row) {
+        if (row == null || row.getPermissions() == null) {
+            return null;
+        }
+        return row.getPermissions().stream().sorted().toList();
+    }
+
+    private <T> T value(UserStorageSource row,
+                        java.util.function.Function<UserStorageSource, T> getter) {
+        return row == null ? null : getter.apply(row);
+    }
+
+}

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="im.zhaojun.zfile.module.sso.mapper.UserSsoBindingMapper">
+    <resultMap id="BindingResultMap" type="im.zhaojun.zfile.module.sso.model.entity.UserSsoBinding">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="sso_config_id" property="ssoConfigId"/>
+        <result column="issuer" property="issuer"/>
+        <result column="subject" property="subject"/>
+        <result column="external_username" property="externalUsername"/>
+        <result column="external_email" property="externalEmail"/>
+        <result column="display_name" property="displayName"/>
+        <result column="avatar" property="avatar"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+        <result column="last_login_at" property="lastLoginAt"/>
+    </resultMap>
+
+    <select id="findByConfigIdAndSubject" resultMap="BindingResultMap">
+        select *
+        from user_sso_binding
+        where sso_config_id = #{ssoConfigId}
+          and subject = #{subject}
+        limit 1
+    </select>
+
+    <select id="findByUserIdAndConfigId" resultMap="BindingResultMap">
+        select *
+        from user_sso_binding
+        where user_id = #{userId}
+          and sso_config_id = #{ssoConfigId}
+        limit 1
+    </select>
+
+    <select id="listDetailsByUserId" resultType="im.zhaojun.zfile.module.sso.model.response.UserSsoBindingResponse">
+        select b.id,
+               b.user_id as userId,
+               b.sso_config_id as ssoConfigId,
+               c.provider,
+               c.name as providerName,
+               c.icon as providerIcon,
+               c.protocol_type as protocolType,
+               b.external_username as externalUsername,
+               b.external_email as maskedEmail,
+               b.display_name as displayName,
+               b.avatar,
+               c.enabled as providerEnabled,
+               b.created_at as createdAt,
+               b.last_login_at as lastLoginAt
+        from user_sso_binding b
+                 join sso_config c on c.id = b.sso_config_id
+        where b.user_id = #{userId}
+        order by b.created_at desc, b.id desc
+    </select>
+
+    <select id="countByUserId" resultType="int">
+        select count(1) from user_sso_binding where user_id = #{userId}
+    </select>
+
+    <select id="countEnabledOtherBindings" resultType="int">
+        select count(1)
+        from user_sso_binding b
+                 join sso_config c on c.id = b.sso_config_id
+        where b.user_id = #{userId}
+          and b.id != #{excludeId}
+          and c.enabled = true
+          and c.identity_config_confirmed = true
+    </select>
+
+    <select id="countByConfigId" resultType="int">
+        select count(1) from user_sso_binding where sso_config_id = #{ssoConfigId}
+    </select>
+
+    <delete id="deleteByIdAndUserId">
+        delete from user_sso_binding where id = #{id} and user_id = #{userId}
+    </delete>
+
+    <update id="updateLoginInfo">
+        update user_sso_binding
+        set external_username = coalesce(#{externalUsername}, external_username),
+            external_email = coalesce(#{externalEmail}, external_email),
+            display_name = coalesce(#{displayName}, display_name),
+            avatar = coalesce(#{avatar}, avatar),
+            updated_at = #{updatedAt}
+        where id = #{id}
+    </update>
+
+    <update id="updateLastLoginAt">
+        update user_sso_binding
+        set last_login_at = #{lastLoginAt},
+            updated_at = #{lastLoginAt}
+        where id = #{id}
+    </update>
+</mapper>

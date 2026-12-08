@@ -1,50 +1,43 @@
 package im.zhaojun.zfile.module.user.service.login.verify.impl;
 
-import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
-import im.zhaojun.zfile.module.user.model.request.UserLoginRequest;
-import im.zhaojun.zfile.module.user.service.UserService;
-import im.zhaojun.zfile.module.user.service.login.TwoFactorAuthenticatorVerifyService;
-import im.zhaojun.zfile.module.user.service.login.verify.LoginVerifyService;
-import jakarta.annotation.Resource;
+import im.zhaojun.zfile.module.user.model.entity.User2FA;
+import im.zhaojun.zfile.module.user.service.User2FAService;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
-import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Service;
 
 @Slf4j
 @Service
-@Order(2)
-public class TwoFactorAuthLoginVerifyService implements LoginVerifyService {
+@RequiredArgsConstructor
+public class TwoFactorAuthLoginVerifyService {
 
-    @Resource
-    private TwoFactorAuthenticatorVerifyService twoFactorAuthVerifyService;
+    private final User2FAService user2FAService;
 
-    @Resource
-    private SystemConfigService systemConfigService;
+    private final SystemConfigService systemConfigService;
 
-    @Resource
-    private UserService userService;
-
-    @Override
-    public void verify(UserLoginRequest userLoginRequest) {
-        // 如果不是管理员, 则不需要进行二次验证
-        if (!userService.isAdmin(userLoginRequest.getUsername())) {
-            return;
-        }
-
-        // 判断是否开启管理员二次验证
+    /**
+     * 校验已启用的用户双因素认证。
+     *
+     * @param   userId
+     *          登录用户 ID
+     * @param   twoFactorCode
+     *          请求中的双因素验证码
+     */
+    public void verify(Integer userId, String twoFactorCode) {
         SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
-        boolean disable2FA = BooleanUtils.isNotTrue(systemConfig.getAdminTwoFactorVerify());
-        boolean empty2FASecret = StringUtils.isBlank(systemConfig.getLoginVerifySecret());
-        if (disable2FA || empty2FASecret) {
+        if (!BooleanUtils.isTrue(systemConfig.getTwoFactorEnable())) {
             return;
         }
 
-        String loginVerifySecret = systemConfig.getLoginVerifySecret();
-        String verifyCode = userLoginRequest.getVerifyCode();
-        twoFactorAuthVerifyService.checkCode(loginVerifySecret, verifyCode);
+        User2FA user2FA = user2FAService.getByUserId(userId);
+        if (user2FA == null || !BooleanUtils.isTrue(user2FA.getEnabled())) {
+            return;
+        }
+
+        user2FAService.checkCode(user2FA.getSecret(), twoFactorCode);
     }
 
 }

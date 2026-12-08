@@ -1,10 +1,12 @@
 package im.zhaojun.zfile.core.util;
 
 import cn.hutool.extra.servlet.JakartaServletUtil;
+import cn.hutool.extra.spring.SpringUtil;
 import im.zhaojun.zfile.core.constant.ZFileHttpHeaderConstant;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.exception.core.SystemException;
+import im.zhaojun.zfile.core.net.rest.throttle.TransferRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -12,8 +14,6 @@ import org.apache.commons.io.IOUtils;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpRange;
-import org.springframework.http.MediaType;
-import org.springframework.http.MediaTypeFactory;
 import org.springframework.util.StreamUtils;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -33,6 +33,24 @@ import java.util.Objects;
  */
 @Slf4j
 public class RequestHolder {
+
+    public static final String DOWNLOAD_ATTACHMENT_ATTRIBUTE = RequestHolder.class.getName() + ".downloadAttachment";
+
+    public static boolean isDownloadRequested(HttpServletRequest request) {
+        String[] values = request.getParameterValues("download");
+        if (values == null) {
+            return false;
+        }
+        if (values.length != 1 || (!"true".equals(values[0]) && !"false".equals(values[0]))) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "download 参数必须为 true 或 false，且只能传入一次");
+        }
+        return "true".equals(values[0]);
+    }
+
+    public static boolean isDownloadAttachmentRequested() {
+        return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                && Boolean.TRUE.equals(attributes.getRequest().getAttribute(DOWNLOAD_ATTACHMENT_ATTRIBUTE));
+    }
 
     /**
      * 获取 HttpServletRequest
@@ -64,7 +82,10 @@ public class RequestHolder {
      *          文件名称
      *
      * @param   fileSize
-     *          文件大小
+     *          文件大小，为 null 时不处理 Range，返回完整内容
+     *
+     * @param   limitSpeedKB
+     *          限速 kb/s
      *
      * @param   isPartialContentFromInputStream
      *          表示输入流是否为部分内容。
@@ -74,7 +95,7 @@ public class RequestHolder {
      * @param   forceDownload
      *          是否强制下载
      */
-    public static void writeFile(InputStream inputStream, String fileName, Long fileSize, boolean isPartialContentFromInputStream, boolean forceDownload) {
+    public static void writeFile(InputStream inputStream, String fileName, Long fileSize, Integer limitSpeedKB, boolean isPartialContentFromInputStream, boolean forceDownload) {
         if (inputStream == null) {
             throw new BizException(ErrorCode.BIZ_FILE_NOT_EXIST);
         }
@@ -82,18 +103,26 @@ public class RequestHolder {
         try (InputStream innerInputStream = inputStream) {
             HttpServletResponse response = RequestHolder.getResponse();
 
+            DownloadPresentationResolver.DownloadPresentation presentation = SpringUtil.getBean(DownloadPresentationResolver.class)
+                    .resolveDownloadPresentation(fileName, forceDownload);
             ContentDisposition contentDisposition = ContentDisposition
-                    .builder(forceDownload ? "attachment" : "inline")
+                    .builder(presentation.attachment() ? "attachment" : "inline")
                     .filename(fileName, StandardCharsets.UTF_8)
                     .build();
             response.setHeader(HttpHeaders.CONTENT_DISPOSITION, contentDisposition.toString());
-            if (forceDownload) {
-                response.setContentType(MediaType.APPLICATION_OCTET_STREAM_VALUE);
-            } else {
-                response.setContentType(MediaTypeFactory.getMediaType(fileName).orElse(MediaType.APPLICATION_OCTET_STREAM).toString());
+            response.setContentType(presentation.contentType().toString());
+            if (presentation.contentSecurityPolicy() != null) {
+                response.setHeader("Content-Security-Policy", presentation.contentSecurityPolicy());
+            }
+            if (presentation.noSniff()) {
+                response.setHeader("X-Content-Type-Options", "nosniff");
             }
 
-            outputStream = response.getOutputStream();
+            TransferRateLimiter rateLimiter = SpringUtil.getBean(TransferRateLimiter.class);
+            Integer effectiveLimitSpeed = rateLimiter.resolveLimit(() -> limitSpeedKB);
+            outputStream = effectiveLimitSpeed == null
+                    ? response.getOutputStream()
+                    : rateLimiter.limit(response.getOutputStream(), effectiveLimitSpeed);
 
             if (fileSize != null && fileSize > 0) {
                 String range = RequestHolder.getRequest().getHeader(HttpHeaders.RANGE);
@@ -122,9 +151,7 @@ public class RequestHolder {
 
             StreamUtils.copy(innerInputStream, outputStream);
         } catch (IOException e) {
-            boolean isBrokenPipe = e.getMessage().contains("Broken pipe");
-            boolean isConnectionResetByPeer = e.getMessage().contains("Connection reset by peer");
-            if (isBrokenPipe || isConnectionResetByPeer) {
+            if (isIgnorableClientDisconnect(e)) {
                 if (log.isDebugEnabled()) {
                     log.debug("skip IOException: {}", e.getMessage());
                 }
@@ -132,9 +159,24 @@ public class RequestHolder {
                 throw new SystemException(e);
             }
         } finally {
-            IOUtils.closeQuietly(inputStream);
             IOUtils.closeQuietly(outputStream);
         }
+    }
+
+    /**
+     * 判断写出文件流时的 IOException 是否由客户端断开连接引起。
+     *
+     * @param   e
+     *          写出文件流时捕获的 IOException
+     *
+     * @return  true 表示客户端断开可忽略, false 表示需向上抛出
+     */
+    static boolean isIgnorableClientDisconnect(IOException e) {
+        String message = e.getMessage();
+        if (message == null) {
+            return false;
+        }
+        return message.contains("Broken pipe") || message.contains("Connection reset by peer");
     }
 
     public static boolean isAxiosRequest() {
@@ -171,7 +213,7 @@ public class RequestHolder {
         String forwardedProto = JakartaServletUtil.getHeaderIgnoreCase(request, "X-Forwarded-Proto");
 
         String scheme = StringUtils.isBlank(forwardedProto) ? request.getScheme() : forwardedProto;
-        
+
         // 优先使用 X-Forwarded-Host，其次使用 Host 头，最后使用 request.getServerName()
         String serverName;
         String hostHeader = StringUtils.isNotBlank(forwardedHost) ? forwardedHost : request.getHeader("Host");
@@ -186,7 +228,7 @@ public class RequestHolder {
         } else {
             serverName = request.getServerName();
         }
-        
+
         // 端口处理逻辑
         String port;
         if (StringUtils.isNotBlank(forwardedPort)) {
@@ -211,6 +253,42 @@ public class RequestHolder {
         } else {
             return scheme + "://" + serverName + ":" + port;
         }
+    }
+
+    /**
+     * 按 X-Forwarded-Host、Host、request.getServerName() 的优先级获取主机名。
+     * 去除端口和 IPv6 方括号；代理头含多个主机时取第一个。
+     *
+     * @return  请求主机名；若无请求上下文则返回 null
+     */
+    public static String getRequestHostName() {
+        if (RequestContextHolder.getRequestAttributes() == null) {
+            return null;
+        }
+        HttpServletRequest request = RequestHolder.getRequest();
+
+        String forwardedHost = JakartaServletUtil.getHeaderIgnoreCase(request, "X-Forwarded-Host");
+        String hostHeader = StringUtils.isNotBlank(forwardedHost) ? forwardedHost : request.getHeader("Host");
+
+        if (StringUtils.isBlank(hostHeader)) {
+            return request.getServerName();
+        }
+
+        // 链式代理时 X-Forwarded-Host 可能为逗号分隔的多值，取第一个
+        int commaIdx = hostHeader.indexOf(',');
+        if (commaIdx >= 0) {
+            hostHeader = hostHeader.substring(0, commaIdx).trim();
+        }
+
+        // IPv6 字面量：[::1]:8080 -> ::1
+        if (hostHeader.startsWith("[")) {
+            int closeIdx = hostHeader.indexOf(']');
+            return closeIdx > 0 ? hostHeader.substring(1, closeIdx) : null;
+        }
+
+        // 普通 host[:port]
+        int colonIdx = hostHeader.indexOf(':');
+        return colonIdx >= 0 ? hostHeader.substring(0, colonIdx) : hostHeader;
     }
 
 

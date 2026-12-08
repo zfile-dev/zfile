@@ -2,45 +2,57 @@ package im.zhaojun.zfile.module.user.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.stp.StpUtil;
-import cn.hutool.extra.spring.SpringUtil;
 import com.github.xiaoymin.knife4j.annotations.ApiOperationSupport;
 import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.core.annotation.ApiLimit;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
-import im.zhaojun.zfile.core.config.ZFileProperties;
+import im.zhaojun.zfile.core.annotation.LoginLogging;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.util.DateUtils;
+import im.zhaojun.zfile.core.util.ClientIpUtils;
+import im.zhaojun.zfile.module.user.model.request.EmailLoginRequest;
+import im.zhaojun.zfile.module.user.model.request.SendAccountEmailCodeRequest;
+import im.zhaojun.zfile.module.user.service.login.EmailLoginService;
 import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.core.util.StringUtils;
-import im.zhaojun.zfile.core.util.ZFileAuthUtil;
+import im.zhaojun.zfile.module.user.util.LoginEntryPathUtils;
+import im.zhaojun.zfile.module.user.util.ZFileAuthUtil;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
-import im.zhaojun.zfile.module.config.model.entity.SystemConfig;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
+import im.zhaojun.zfile.module.user.constant.LoginType;
 import im.zhaojun.zfile.module.user.model.entity.User;
-import im.zhaojun.zfile.module.user.model.enums.LoginVerifyModeEnum;
-import im.zhaojun.zfile.module.user.model.request.ResetAdminUserNameAndPasswordRequest;
+import im.zhaojun.zfile.module.user.model.request.PasskeyLoginRequest;
+import im.zhaojun.zfile.module.user.model.result.LoginVerifyStateResult;
 import im.zhaojun.zfile.module.user.model.request.UpdateUserPwdRequest;
 import im.zhaojun.zfile.module.user.model.request.UserLoginRequest;
 import im.zhaojun.zfile.module.user.model.result.CheckLoginResult;
 import im.zhaojun.zfile.module.user.model.result.LoginResult;
+import im.zhaojun.zfile.module.user.model.result.LoginPasswordPublicKeyResult;
 import im.zhaojun.zfile.module.user.model.result.LoginVerifyImgResult;
+import im.zhaojun.zfile.module.user.model.result.PasskeyAssertionOptionsResult;
+import im.zhaojun.zfile.module.user.model.result.PasskeyLoginConfigResult;
+import im.zhaojun.zfile.module.user.model.result.SessionConfigResult;
+import im.zhaojun.zfile.module.user.service.PasswordPolicyService;
+import im.zhaojun.zfile.module.user.service.UserAccountIdentifierService;
 import im.zhaojun.zfile.module.user.service.UserService;
-import im.zhaojun.zfile.module.user.service.DynamicLoginEntryService;
 import im.zhaojun.zfile.module.user.service.login.ImgVerifyCodeService;
+import im.zhaojun.zfile.module.user.service.login.LoginSecurityStateService;
 import im.zhaojun.zfile.module.user.service.login.LoginService;
-import im.zhaojun.zfile.module.user.util.LoginEntryPathUtils;
+import im.zhaojun.zfile.module.user.service.login.PasskeyLoginService;
+import im.zhaojun.zfile.module.user.service.login.PasswordTransferCryptoService;
+import im.zhaojun.zfile.module.user.service.login.SessionLoginSupport;
+import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
+import im.zhaojun.zfile.module.log.service.AuditLogService;
+import im.zhaojun.zfile.module.user.service.ExternalAccountPolicy;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
-
-import java.lang.reflect.Method;
 
 @Slf4j
 @Tag(name = "用户接口")
@@ -53,7 +65,16 @@ public class UserController {
     private UserService userService;
 
     @Resource
+    private UserAccountIdentifierService userAccountIdentifierService;
+
+    @Resource
     private LoginService loginService;
+
+    @Resource
+    private EmailLoginService emailLoginService;
+
+    @Resource
+    private LoginSecurityStateService loginSecurityStateService;
 
     @Resource
     private SystemConfigService systemConfigService;
@@ -62,82 +83,124 @@ public class UserController {
     private ImgVerifyCodeService imgVerifyCodeService;
 
     @Resource
-    private ZFileProperties zFileProperties;
-
-    @EventListener(ApplicationReadyEvent.class)
-    public void initSecureLoginEntry() throws NoSuchMethodException {
-        Method doLoginMethod = UserController.class.getMethod("doLogin", UserLoginRequest.class);
-        SystemConfigDTO systemConfigDTO = systemConfigService.getSystemConfig();
-        String secureLoginEntry = systemConfigDTO.getSecureLoginEntry();
-        RequestMappingInfo requestMappingInfo = dynamicLoginEntryService.buildLoginRequestMappingInfo(secureLoginEntry);
-        // 使用代理对象注册，否则 Spring MVC 反射调用时会绕过 AOP，LoginLogAspect 等切面将失效
-        UserController proxy = SpringUtil.getBean(UserController.class);
-        dynamicLoginEntryService.registerMappingHandlerMapping(SystemConfig.SECURE_LOGIN_ENTRY_NAME, requestMappingInfo, proxy, doLoginMethod);
-        log.info("注册安全登录入口成功，当前登录路径为: {} ", LoginEntryPathUtils.resolveLoginPath(secureLoginEntry));
-    }
+    private PasskeyLoginService passkeyLoginService;
 
     @Resource
-    private DynamicLoginEntryService dynamicLoginEntryService;
+    private PasswordTransferCryptoService passwordTransferCryptoService;
+
+    @Resource
+    private SessionLoginSupport sessionLoginSupport;
+
+    @Resource
+    private AuditLogService auditLogService;
+
+    @Resource
+    private PasswordPolicyService passwordPolicyService;
+
+    @Resource
+    private ExternalAccountPolicy externalAccountPolicy;
 
     @ApiOperationSupport(order = 0)
     @Operation(summary = "校验安全登录入口")
     @GetMapping("/login/entry/validate")
     public AjaxJson<Void> validateLoginEntry(@RequestParam(value = "entry", required = false, defaultValue = "") String entry) {
-        SystemConfigDTO systemConfigDTO = systemConfigService.getSystemConfig();
-        boolean matched = systemConfigDTO.getSecureLoginEntry() == null || StringUtils.equals(systemConfigDTO.getSecureLoginEntry(), entry);
-        if (!matched) {
-            return AjaxJson.getError("安全登录入口不正确");
-        }
+        requireSecureLoginEntry(entry);
         return AjaxJson.getSuccess();
     }
 
     @ApiOperationSupport(order = 1, ignoreParameters = {"zfile-token"})
     @Operation(summary = "登录")
     @ApiLimit(timeout = 60, maxCount = 10)
+    @LoginLogging(method = "PASSWORD")
     public AjaxJson<LoginResult> doLogin(@Valid @RequestBody UserLoginRequest userLoginRequest) {
-        // 进行登录验证，如果验证失败，会抛出异常
-        loginService.verify(userLoginRequest);
-
-        // 获取用户的上下文信息, 并登录
-        User user = userService.getByUsername(userLoginRequest.getUsername());
-        Integer userId = user.getId();
-        StpUtil.login(userId);
-
-        // 返回登录结果
-        boolean isAdmin = userService.isAdmin(userId);
-        LoginResult loginResult = new LoginResult(StpUtil.getTokenInfo().getTokenValue(), isAdmin);
+        userLoginRequest.setPassword(passwordTransferCryptoService.decryptIfEncrypted(userLoginRequest.getPassword()));
+        User user = loginService.authenticate(userLoginRequest);
+        LoginResult loginResult = sessionLoginSupport.login(user.getId(), userLoginRequest.getSessionExpireMinutes(), LoginType.PASSWORD);
+        loginResult.setPasswordExpired(passwordPolicyService.isPasswordExpired(user));
+        if (log.isDebugEnabled()) {
+            long timeoutSeconds = systemConfigService.calculateSessionTimeoutSeconds(userLoginRequest.getSessionExpireMinutes());
+            log.debug("用户 {} 登录成功，会话有效期: {}", user.getUsername(), DateUtils.formatDuration(timeoutSeconds * 1000L));
+        }
         return AjaxJson.getSuccess("登录成功", loginResult);
     }
 
+    @GetMapping("/login/email/config")
+    @Operation(summary = "获取邮箱验证码登录状态")
+    public AjaxJson<Boolean> getEmailLoginConfig(@RequestParam(defaultValue = "") String entry) {
+        requireSecureLoginEntry(entry);
+        return AjaxJson.getSuccessData(emailLoginService.isEnabled());
+    }
+
+    @PostMapping("/login/email/code")
+    @ApiLimit(timeout = 60, maxCount = 5)
+    @DemoDisable
+    @Operation(summary = "发送登录验证码")
+    public AjaxJson<Void> sendEmailLoginCode(@Valid @RequestBody SendAccountEmailCodeRequest request,
+                                             @RequestParam(defaultValue = "") String entry) {
+        requireSecureLoginEntry(entry);
+        emailLoginService.sendCode(request.getEmail(), ClientIpUtils.getRequiredClientIp());
+        return AjaxJson.getSuccess("如果此邮箱已绑定可登录的账号，验证码将发送到该邮箱");
+    }
+
+    @PostMapping("/login/email/confirm")
+    @LoginLogging(method = "EMAIL")
+    @ApiLimit(timeout = 60, maxCount = 10)
+    @Operation(summary = "使用邮箱验证码登录")
+    public AjaxJson<LoginResult> loginByEmail(@Valid @RequestBody EmailLoginRequest request,
+                                              @RequestParam(defaultValue = "") String entry) {
+        requireSecureLoginEntry(entry);
+        User user = emailLoginService.authenticate(request);
+        LoginResult result = sessionLoginSupport.login(user.getId(), request.getSessionExpireMinutes(), LoginType.EMAIL);
+        result.setPasswordExpired(passwordPolicyService.isPasswordExpired(user));
+        return AjaxJson.getSuccess("登录成功", result);
+    }
+
+    @ApiOperationSupport(order = 1)
+    @Operation(summary = "获取登录密码加密公钥")
+    @GetMapping("/login/password-public-key")
+    public AjaxJson<LoginPasswordPublicKeyResult> getLoginPasswordPublicKey(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        response.setHeader("Pragma", "no-cache");
+        return AjaxJson.getSuccessData(passwordTransferCryptoService.getPublicKey());
+    }
+
     @ApiOperationSupport(order = 2)
-    @Operation(summary = "注销")
-    @PostMapping("/logout")
-    public AjaxJson<Void> logout() {
-        StpUtil.logout();
-        return AjaxJson.getSuccess("注销成功");
+    @Operation(summary = "获取会话配置")
+    @GetMapping("/login/session-config")
+    public AjaxJson<SessionConfigResult> getSessionConfig() {
+        SystemConfigDTO systemConfig = systemConfigService.requireSessionConfig();
+        SessionConfigResult result = new SessionConfigResult();
+        result.setExpireOptions(systemConfig.getSessionExpireOptions());
+        result.setExpireDefault(systemConfig.getSessionExpireDefault());
+        return AjaxJson.getSuccessData(result);
     }
 
     @ApiOperationSupport(order = 3)
-    @Operation(summary = "获取登陆验证方式")
+    @Operation(summary = "注销")
+    @PostMapping("/logout")
+    public AjaxJson<Void> logout() {
+        User currentUser = ZFileAuthUtil.getCurrentUser();
+        Integer userId = ZFileAuthUtil.getCurrentUserId();
+        try {
+            StpUtil.logout();
+            auditLogService.success(AuditLogActionEnum.LOGOUT, "USER", userId,
+                    currentUser == null ? null : currentUser.getUsername(), "用户注销");
+        } catch (RuntimeException e) {
+            auditLogService.fail(AuditLogActionEnum.LOGOUT, "USER", userId,
+                    currentUser == null ? null : currentUser.getUsername(), "注销失败");
+            throw e;
+        }
+        return AjaxJson.getSuccess("注销成功");
+    }
+
+    @ApiOperationSupport(order = 4)
+    @Operation(summary = "获取登录验证方式")
     @GetMapping("/login/verify-mode")
-    public AjaxJson<LoginVerifyModeEnum> loginVerifyMode(String username) {
-        LoginVerifyModeEnum loginVerifyModeEnum = LoginVerifyModeEnum.OFF_MODE;
-
-        // 判断是否开启图形验证码
-        SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
-        Boolean loginImgVerify = systemConfig.getLoginImgVerify();
-        if (BooleanUtils.isTrue(loginImgVerify)) {
-            loginVerifyModeEnum = LoginVerifyModeEnum.IMG_VERIFY_MODE;
-        }
-
-        // 判断是否是管理员, 并且开启了二次验证
-        boolean isAdmin = userService.isAdmin(username);
-        boolean enableTwoFactorAuth = BooleanUtils.isTrue(systemConfig.getAdminTwoFactorVerify());
-        boolean loginVerifySecretNotBlank = StringUtils.isNotBlank(systemConfig.getLoginVerifySecret());
-        if (isAdmin && enableTwoFactorAuth && loginVerifySecretNotBlank) {
-            loginVerifyModeEnum = LoginVerifyModeEnum.TWO_FACTOR_AUTHENTICATION_MODE;
-        }
-        return AjaxJson.getSuccessData(loginVerifyModeEnum);
+    public AjaxJson<LoginVerifyStateResult> loginVerifyMode(String username) {
+        User user = userAccountIdentifierService.resolveLoginUser(username);
+        LoginVerifyStateResult verifyState = loginSecurityStateService.buildVerifyState(
+                user == null ? username : user.getUsername());
+        return AjaxJson.getSuccessData(verifyState);
     }
 
 
@@ -158,10 +221,15 @@ public class UserController {
         checkLoginResult.setIsLogin(StpUtil.isLogin());
         if (checkLoginResult.getIsLogin()) {
             checkLoginResult.setIsAdmin(StpUtil.hasRole("admin"));
+            if (Boolean.TRUE.equals(checkLoginResult.getIsAdmin())) {
+                checkLoginResult.setAdminLoginRedirect(systemConfigService.getSystemConfig().getAdminLoginRedirect());
+            }
             User currentUser = ZFileAuthUtil.getCurrentUser();
             if (currentUser != null) {
                 checkLoginResult.setNickname(currentUser.getNickname());
                 checkLoginResult.setUsername(currentUser.getUsername());
+                checkLoginResult.setPasswordExpired(passwordPolicyService.isPasswordExpired(currentUser));
+                externalAccountPolicy.fillCheckLogin(checkLoginResult, currentUser.getId());
             }
         }
 
@@ -175,23 +243,60 @@ public class UserController {
     @ResponseBody
     @DemoDisable
     public AjaxJson<Void> updatePwd(@RequestBody @Valid UpdateUserPwdRequest updateUserPwdRequest) {
-        userService.updateUserNameAndPwdById(ZFileAuthUtil.getCurrentUserId(), updateUserPwdRequest);
+        updateUserPwdRequest.setOldPassword(passwordTransferCryptoService.decryptIfEncrypted(updateUserPwdRequest.getOldPassword()));
+        updateUserPwdRequest.setNewPassword(passwordTransferCryptoService.decryptIfEncrypted(updateUserPwdRequest.getNewPassword()));
+        updateUserPwdRequest.setConfirmPassword(passwordTransferCryptoService.decryptIfEncrypted(updateUserPwdRequest.getConfirmPassword()));
+        userService.updatePasswordById(ZFileAuthUtil.getCurrentUserId(), updateUserPwdRequest);
         return AjaxJson.getSuccess();
     }
 
-    @ResponseBody
-    @ApiOperationSupport(order = 7)
-    @Operation(summary = "重置管理员密码", description = "开启 debug 模式时，访问此接口会强制将管理员账户密码修改为用户指定值")
-    @PutMapping("/resetAdminPassword")
-    @DemoDisable
-    public AjaxJson<Void> resetPwd(@RequestBody @Valid ResetAdminUserNameAndPasswordRequest requestObj) {
-        if (!zFileProperties.isDebug()) {
-            log.warn("当前为非调试模式, 无法重置管理员登录信息");
-            throw new BizException(ErrorCode.BIZ_ERROR);
+    // ========== Passkey 登录相关接口 ==========
+
+    @ApiOperationSupport(order = 9)
+    @Operation(summary = "获取 Passkey 登录配置", description = "用于登录页判断是否自动启用 Passkey（Conditional UI）")
+    @GetMapping("/login/passkey/config")
+    public AjaxJson<PasskeyLoginConfigResult> getPasskeyLoginConfig(@RequestParam(value = "entry", required = false, defaultValue = "") String entry) {
+        requireSecureLoginEntry(entry);
+
+        boolean passkeyEnabled = passkeyLoginService.isPasskeyEnabled();
+
+        PasskeyLoginConfigResult result = new PasskeyLoginConfigResult();
+        result.setEnable(passkeyEnabled);
+        result.setAutoLogin(passkeyEnabled
+                && BooleanUtils.isTrue(systemConfigService.getSystemConfig().getPasskeyAutoLogin()));
+        return AjaxJson.getSuccessData(result);
+    }
+
+    @ApiOperationSupport(order = 11)
+    @Operation(summary = "开始 Passkey 登录", description = "获取 WebAuthn 认证选项，用于调用 navigator.credentials.get()")
+    @GetMapping("/login/passkey/start")
+    @ApiLimit(timeout = 60, maxCount = 10)
+    public AjaxJson<PasskeyAssertionOptionsResult> startPasskeyLogin(@RequestParam(value = "entry", required = false, defaultValue = "") String entry,
+                                                                     @RequestParam(required = false) String username) {
+        requireSecureLoginEntry(entry);
+
+        PasskeyAssertionOptionsResult options = StringUtils.isBlank(username)
+                ? passkeyLoginService.startAssertionUserless()
+                : passkeyLoginService.startLoginAssertion(username);
+        return AjaxJson.getSuccessData(options);
+    }
+
+    @ApiOperationSupport(order = 12)
+    @Operation(summary = "完成 Passkey 登录", description = "验证客户端返回的凭证并完成登录")
+    @PostMapping("/login/passkey/finish")
+    @ApiLimit(timeout = 60, maxCount = 10)
+    public AjaxJson<LoginResult> finishPasskeyLogin(@RequestParam(value = "entry", required = false, defaultValue = "") String entry,
+                                                    @Valid @RequestBody PasskeyLoginRequest request) {
+        requireSecureLoginEntry(entry);
+        LoginResult loginResult = passkeyLoginService.finishAssertion(request, request.getSessionExpireMinutes());
+        return AjaxJson.getSuccess("登录成功", loginResult);
+    }
+
+    private void requireSecureLoginEntry(String entry) {
+        String secureLoginEntry = systemConfigService.getSystemConfig().getSecureLoginEntry();
+        if (!LoginEntryPathUtils.matchesSecureLoginEntry(secureLoginEntry, entry)) {
+            throw new BizException(ErrorCode.BIZ_NOT_FOUND, "安全登录入口不正确");
         }
-        userService.resetAdminLoginInfo(requestObj);
-        systemConfigService.resetLoginVerifyMode();
-        return AjaxJson.getSuccess();
     }
 
 }

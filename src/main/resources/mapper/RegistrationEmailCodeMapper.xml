@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="im.zhaojun.zfile.module.registration.mapper.RegistrationEmailCodeMapper">
+    <select id="findByEmail" resultType="im.zhaojun.zfile.module.registration.model.entity.RegistrationEmailCode">
+        select * from registration_email_code where email = #{email}
+    </select>
+
+    <insert id="upsertPending" databaseId="mysql">
+        insert into registration_email_code
+            (email, request_token, code_hash, code_salt, status, expires_at, attempt_count, request_ip, last_send_at, consumed_at)
+        values
+            (#{email}, #{requestToken}, #{codeHash}, #{codeSalt}, 'PENDING', #{expiresAt}, 0, #{requestIp}, #{lastSendAt}, null)
+        on duplicate key update
+            request_token = values(request_token), code_hash = values(code_hash), code_salt = values(code_salt),
+            status = 'PENDING', expires_at = values(expires_at), attempt_count = 0,
+            request_ip = values(request_ip), last_send_at = values(last_send_at), consumed_at = null
+    </insert>
+
+    <insert id="upsertPending">
+        insert into registration_email_code
+            (email, request_token, code_hash, code_salt, status, expires_at, attempt_count, request_ip, last_send_at, consumed_at)
+        values
+            (#{email}, #{requestToken}, #{codeHash}, #{codeSalt}, 'PENDING', #{expiresAt}, 0, #{requestIp}, #{lastSendAt}, null)
+        on conflict(email) do update set
+            request_token = excluded.request_token, code_hash = excluded.code_hash, code_salt = excluded.code_salt,
+            status = 'PENDING', expires_at = excluded.expires_at, attempt_count = 0,
+            request_ip = excluded.request_ip, last_send_at = excluded.last_send_at, consumed_at = null
+    </insert>
+
+    <update id="activate">
+        update registration_email_code set status = 'ACTIVE'
+        where email = #{email} and request_token = #{requestToken} and status = 'PENDING'
+    </update>
+
+    <update id="invalidate">
+        update registration_email_code set status = 'INVALID'
+        where email = #{email} and request_token = #{requestToken}
+    </update>
+
+    <update id="incrementAttempt">
+        update registration_email_code set attempt_count = attempt_count + 1,
+            status = case when attempt_count + 1 &gt;= #{maxAttempts} then 'INVALID' else status end
+        where id = #{id} and request_token = #{requestToken} and status = 'ACTIVE'
+    </update>
+
+    <update id="consume">
+        update registration_email_code set status = 'CONSUMED', consumed_at = #{consumedAt}
+        where id = #{id} and request_token = #{requestToken} and status = 'ACTIVE'
+    </update>
+
+    <select id="countRecentByIp" resultType="int">
+        select count(1) from registration_email_code
+        where request_ip = #{requestIp} and last_send_at &gt;= #{since}
+    </select>
+</mapper>

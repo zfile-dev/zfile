@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="im.zhaojun.zfile.module.user.mapper.UserPasskeyMapper">
+
+    <resultMap id="BaseResultMap" type="im.zhaojun.zfile.module.user.model.entity.UserPasskey">
+        <id column="id" jdbcType="INTEGER" property="id"/>
+        <result column="user_id" jdbcType="INTEGER" property="userId"/>
+        <result column="credential_id" jdbcType="VARCHAR" property="credentialId"/>
+        <result column="public_key_cose" jdbcType="BLOB" property="publicKeyCose" typeHandler="org.apache.ibatis.type.ByteArrayTypeHandler"/>
+        <result column="sign_count" jdbcType="BIGINT" property="signCount"/>
+        <result column="aaguid" jdbcType="VARCHAR" property="aaguid"/>
+        <result column="device_name" jdbcType="VARCHAR" property="deviceName"/>
+        <result column="transports" jdbcType="VARCHAR" property="transports"/>
+        <result column="created_at" jdbcType="TIMESTAMP" property="createdAt"/>
+        <result column="last_used_at" jdbcType="TIMESTAMP" property="lastUsedAt"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, user_id, credential_id, public_key_cose, sign_count, aaguid, device_name, transports, created_at, last_used_at
+    </sql>
+
+    <select id="listByUserId" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM user_passkey
+        WHERE user_id = #{userId}
+        ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="findByCredentialId" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM user_passkey
+        WHERE credential_id = #{credentialId}
+    </select>
+
+    <delete id="deleteByUserIdAndCredentialId">
+        DELETE FROM user_passkey
+        WHERE user_id = #{userId}
+          AND credential_id = #{credentialId}
+    </delete>
+
+    <update id="updateSignCountAndLastUsedAt">
+        UPDATE user_passkey
+        SET sign_count = #{signCount},
+            last_used_at = #{lastUsedAt}
+        WHERE credential_id = #{credentialId}
+          AND user_id = #{userId}
+        <choose>
+            <when test="signCount == 0">
+                AND sign_count = 0
+            </when>
+            <otherwise>
+                AND sign_count &lt; #{signCount}
+            </otherwise>
+        </choose>
+    </update>
+
+    <select id="countByUserId" resultType="int">
+        SELECT COUNT(1)
+        FROM user_passkey
+        WHERE user_id = #{userId}
+    </select>
+
+</mapper>

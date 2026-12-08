@@ -10,9 +10,7 @@ import lombok.Getter;
 public enum ShareTypeEnum {
 
     FILE("FILE", "单个文件"),
-
     FOLDER("FOLDER", "文件夹"),
-
     MULTIPLE("MULTIPLE", "多个文件或文件夹");
 
     @EnumValue

@@ -2,14 +2,10 @@ package im.zhaojun.zfile.core.exception.biz;
 
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
-import im.zhaojun.zfile.core.exception.GlobalExceptionHandler;
-import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
 import lombok.Getter;
 
 /**
- * 对存储源进行非法(未授权)的操作产生的异常
- * <p/>
- * 需要全局异常处理器捕获此异常, 并记录日志. {@link GlobalExceptionHandler#storageSourceIllegalOperationBizException(StorageSourceIllegalOperationBizException)}
+ * 执行未授权存储操作时的异常。
  *
  * @author zhaojun
  */
@@ -18,11 +14,23 @@ public class StorageSourceIllegalOperationBizException extends BizException {
 
     private final Integer storageId;
 
-    private final FileOperatorTypeEnum action;
+    private final String action;
 
-    public StorageSourceIllegalOperationBizException(Integer storageId, FileOperatorTypeEnum action) {
-        super(ErrorCode.BIZ_STORAGE_SOURCE_ILLEGAL_OPERATION);
+    /**
+     * 构造包含具体权限名称的拒绝操作异常。
+     *
+     * @param   storageId
+     *          存储源 ID
+     * @param   action
+     *          缺少的操作权限标识
+     * @param   actionName
+     *          缺少的操作权限名称
+     */
+    public StorageSourceIllegalOperationBizException(Integer storageId, String action, String actionName) {
+        super(ErrorCode.BIZ_STORAGE_SOURCE_ILLEGAL_OPERATION,
+                "缺少「" + actionName + "」权限，无法执行此操作。请联系管理员在「用户管理 → 对应用户 → 存储源授权」中检查当前存储源的权限。");
         this.storageId = storageId;
         this.action = action;
     }
+
 }

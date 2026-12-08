@@ -18,7 +18,11 @@ public class BatchOperatorResult {
 
     private String message;
 
-    public static BatchOperatorResult success(String name, String path) {
+    private String code;
+
+    private String passwordPath;
+
+    public static BatchOperatorResult success(String path, String name) {
         BatchOperatorResult batchOperatorResult = new BatchOperatorResult();
         batchOperatorResult.setSuccess(true);
         batchOperatorResult.setName(name);
@@ -26,12 +30,19 @@ public class BatchOperatorResult {
         return batchOperatorResult;
     }
 
-    public static BatchOperatorResult fail(String name, String path, String message) {
+    public static BatchOperatorResult fail(String path, String name, String message) {
         BatchOperatorResult batchOperatorResult = new BatchOperatorResult();
         batchOperatorResult.setSuccess(false);
         batchOperatorResult.setName(name);
         batchOperatorResult.setPath(path);
         batchOperatorResult.setMessage(message);
+        return batchOperatorResult;
+    }
+
+    public static BatchOperatorResult fail(String path, String name, String message, String code, String passwordPath) {
+        BatchOperatorResult batchOperatorResult = fail(path, name, message);
+        batchOperatorResult.setCode(code);
+        batchOperatorResult.setPasswordPath(passwordPath);
         return batchOperatorResult;
     }
 

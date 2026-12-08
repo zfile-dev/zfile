@@ -6,8 +6,6 @@ import lombok.Data;
 import jakarta.validation.constraints.NotBlank;
 
 /**
- * 验证分享密码请求
- *
  * @author zhaojun
  */
 @Data
@@ -21,4 +19,5 @@ public class VerifySharePasswordRequest {
     @Schema(title = "分享密码", requiredMode = Schema.RequiredMode.REQUIRED, example = "123456")
     @NotBlank(message = "分享密码不能为空")
     private String password;
+
 }

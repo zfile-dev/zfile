@@ -2,6 +2,7 @@ package im.zhaojun.zfile.module.share.model.result;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import im.zhaojun.zfile.module.share.model.dto.ShareEntryDTO;
+import im.zhaojun.zfile.module.share.model.dto.SharePermissionDTO;
 import im.zhaojun.zfile.module.share.model.enums.ShareTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -10,8 +11,6 @@ import java.util.Date;
 import java.util.List;
 
 /**
- * 分享链接详情响应
- *
  * @author zhaojun
  */
 @Data
@@ -70,4 +69,11 @@ public class ShareLinkResult {
 
     @Schema(title = "分享创建者昵称")
     private String nickname;
+
+    @Schema(title = "是否忽略文件夹密码")
+    private Boolean ignoreFolderPassword;
+
+    @Schema(title = "分享权限")
+    private SharePermissionDTO permission;
+
 }

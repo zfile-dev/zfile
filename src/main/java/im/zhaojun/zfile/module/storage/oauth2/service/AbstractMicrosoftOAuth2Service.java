@@ -1,83 +1,82 @@
 package im.zhaojun.zfile.module.storage.oauth2.service;
 
-import cn.hutool.core.codec.Base64;
-import cn.hutool.http.HttpResponse;
-import cn.hutool.http.HttpUtil;
-import com.alibaba.fastjson2.JSONObject;
-import im.zhaojun.zfile.core.util.StringUtils;
+import im.zhaojun.zfile.core.config.ZFileProperties;
+import im.zhaojun.zfile.core.net.rest.config.ProxyConfig;
+import im.zhaojun.zfile.core.net.rest.manager.RestClientHandle;
+import im.zhaojun.zfile.core.net.rest.support.RestClientSupport;
+import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.module.storage.model.dto.OAuth2TokenDTO;
+import im.zhaojun.zfile.module.storage.model.enums.MicrosoftCloudEnum;
+import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @Slf4j
 public abstract class AbstractMicrosoftOAuth2Service implements IOAuth2Service {
 
-    /**
-     * 根据 RefreshToken 获取 AccessToken API URI
-     */
-    private static final String AUTHENTICATE_URL = "https://{authenticateEndPoint}/common/oauth2/v2.0/token";
+    @Resource
+    private ZFileProperties zFileProperties;
 
     @Override
     public String generateAuthorizationUrl(String clientId, String clientSecret, String redirectUri) {
-        if (StringUtils.isAllEmpty(clientId, clientSecret, redirectUri)) {
-            clientId = getClientId();
-            clientSecret = getClientSecret();
-            redirectUri = getRedirectUri();
-        }
+        MicrosoftCloudEnum cloud = getCloud();
+        clientId = cloud.resolveOAuth2Value(zFileProperties, clientId, ZFileProperties.OAuth2Properties::getClientId);
+        clientSecret = cloud.resolveOAuth2Value(zFileProperties, clientSecret, ZFileProperties.OAuth2Properties::getClientSecret);
+        redirectUri = cloud.resolveOAuth2Value(zFileProperties, redirectUri, ZFileProperties.OAuth2Properties::getRedirectUri);
 
-        String stateStr = "&state=" + Base64.encodeUrlSafe(StringUtils.join("::", clientId, clientSecret, redirectUri));
-
-        return "https://" + getEndPoint() + "/common/oauth2/v2.0/authorize?client_id=" + clientId
-                + "&response_type=code&redirect_uri=" + redirectUri
-                + "&scope=" + getScope()
-                + stateStr;
+        Map<String, Object> query = new LinkedHashMap<>();
+        query.put("client_id", clientId);
+        query.put("response_type", "code");
+        query.put("redirect_uri", redirectUri);
+        query.put("scope", scope());
+        query.put("state", IOAuth2Service.encodeState(clientId, clientSecret, redirectUri));
+        return RestClientSupport.appendQueryParams(cloud.getAuthorizeUrl(), query);
     }
 
     @Override
-    public OAuth2TokenDTO getTokenByCode(String code, String clientId, String clientSecret, String redirectUri) {
-        if (StringUtils.isAllEmpty(clientId, clientSecret, redirectUri)) {
-            clientId = getClientId();
-            clientSecret = getClientSecret();
-            redirectUri = getRedirectUri();
-        }
-        String param = "client_id=" + clientId +
-                "&redirect_uri=" + redirectUri +
-                "&client_secret=" + clientSecret +
-                "&code=" + code +
-                "&scope=" + getScope() +
-                "&grant_type=authorization_code";
+    public OAuth2TokenDTO getTokenByCode(String code, String clientId, String clientSecret, String redirectUri,
+                                         ProxyConfig proxyConfig) {
+        MicrosoftCloudEnum cloud = getCloud();
+        clientId = cloud.resolveOAuth2Value(zFileProperties, clientId, ZFileProperties.OAuth2Properties::getClientId);
+        clientSecret = cloud.resolveOAuth2Value(zFileProperties, clientSecret, ZFileProperties.OAuth2Properties::getClientSecret);
+        redirectUri = cloud.resolveOAuth2Value(zFileProperties, redirectUri, ZFileProperties.OAuth2Properties::getRedirectUri);
+        Map<String, Object> form = new LinkedHashMap<>();
+        form.put("client_id", clientId);
+        form.put("redirect_uri", redirectUri);
+        form.put("client_secret", clientSecret);
+        form.put("code", code);
+        form.put("scope", scope());
+        form.put("grant_type", "authorization_code");
 
 
         if (log.isDebugEnabled()) {
-            log.debug("根据授权回调 code 获取令牌, 请求参数: [{}]", param);
+            log.debug("根据授权回调 code 获取令牌, 请求参数: [{}]",
+                    LogSanitizer.sanitize(RestClientSupport.toQueryParams(form)));
         }
 
-        String authenticateUrl = AUTHENTICATE_URL.replace("{authenticateEndPoint}", getEndPoint());
-        HttpResponse response = HttpUtil.createPost(authenticateUrl)
-                .body(param, "application/x-www-form-urlencoded")
-                .execute();
-
-        String responseBody = response.body();
-        int responseStatus = response.getStatus();
-        if (responseStatus != HttpStatus.OK.value()) {
-            return OAuth2TokenDTO.fail(clientId, clientSecret, redirectUri, responseBody);
-        }
-
-        JSONObject jsonBody = JSONObject.parseObject(responseBody);
-        String accessToken = jsonBody.getString(ACCESS_TOKEN_FIELD_NAME);
-        String refreshToken = jsonBody.getString(REFRESH_TOKEN_FIELD_NAME);
-        Integer expiresIn = jsonBody.getInteger(EXPIRES_IN_FIELD_NAME);
-        return OAuth2TokenDTO.success(clientId, clientSecret, redirectUri, accessToken, refreshToken, responseBody, expiresIn);
+        String tokenUrl = cloud.getTokenUrl();
+        RestClientHandle restClientHandle = RestClientSupport.createHandle(b -> b.proxyConfig(proxyConfig));
+        return exchangeToken(clientId, clientSecret, redirectUri, () -> restClientHandle.getRestClient()
+                .post()
+                .uri(tokenUrl)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(RestClientSupport.toFormData(form))
+                .retrieve()
+                .toEntity(String.class));
     }
 
-    public abstract String getEndPoint();
+    /**
+     * 授权所在的微软云区域，决定登录端点和全局 OAuth2 应用配置。
+     *
+     * @return  微软云区域
+     */
+    protected abstract MicrosoftCloudEnum getCloud();
 
-    public abstract String getClientId();
-    
-    public abstract String getClientSecret();
-    
-    public abstract String getRedirectUri();
-    
-    public abstract String getScope();
+    private String scope() {
+        return getCloud().getOAuth2Properties(zFileProperties).getScope();
+    }
 
 }

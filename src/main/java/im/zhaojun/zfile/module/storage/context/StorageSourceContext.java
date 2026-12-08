@@ -4,31 +4,33 @@ import cn.hutool.core.util.ReflectUtil;
 import cn.hutool.extra.spring.SpringUtil;
 import im.zhaojun.zfile.core.exception.biz.InvalidStorageSourceBizException;
 import im.zhaojun.zfile.core.util.ClassUtils;
+import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.storage.annotation.StorageParamItem;
+import im.zhaojun.zfile.module.storage.model.bo.InitializationInfoBO;
+import im.zhaojun.zfile.module.storage.model.bo.RefreshTokenCacheBO;
 import im.zhaojun.zfile.module.storage.model.bo.StorageSourceParamDef;
 import im.zhaojun.zfile.module.storage.model.dto.StorageSourceInitDTO;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSourceConfig;
 import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
 import im.zhaojun.zfile.module.storage.model.param.IStorageParam;
+import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
 import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
 import im.zhaojun.zfile.module.storage.service.base.RefreshTokenService;
 import im.zhaojun.zfile.module.storage.support.StorageSourceSupport;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.aop.support.AopUtils;
 
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 每个存储源对应一个 Service, 其中初始化好了与对象存储的配置信息.
- * 此存储源上下文环境用户缓存每个 Service, 避免重复初始化.
- * <br>
+ * 缓存各存储源已初始化的 Service，避免重复初始化。
  *
  * @author zhaojun
  */
@@ -36,42 +38,58 @@ import java.util.stream.Collectors;
 public class StorageSourceContext {
 
     /**
-     * Map<Integer, AbstractBaseFileService>
-     * Map<存储源 ID, 存储源 Service>
+     * 临时存储源操作.
+     *
+     * @param   <T>
+     *          操作结果类型
+     */
+    @FunctionalInterface
+    public interface TempStorageAction<T> {
+
+        /**
+         * 使用已初始化的临时存储源执行操作.
+         *
+         * @param   service
+         *          临时存储源 Service
+         * @return  操作结果
+         */
+        T execute(AbstractBaseFileService<?> service) throws Exception;
+
+    }
+
+    /**
+     * 存储源 ID -> 存储源 Service
      */
     private static final Map<Integer, AbstractBaseFileService<IStorageParam>> DRIVES_SERVICE_MAP = new ConcurrentHashMap<>();
 
 
     /**
-     * Map<String, Integer>
-     * Map<存储源 Key, 存储源 ID>
+     * 存储源 Key -> 存储源 ID
      */
     private static final Map<String, Integer> STORAGE_KEY_ID_MAP = new ConcurrentHashMap<>();
 
 
     /**
-     * Map<存储源类型的bean名称, 存储源 Service>
+     * 存储源枚举类型 -> 存储源 Service
+     * 启动时一次性初始化后不可变
      */
-    private static Map<String, AbstractBaseFileService> storageTypeServiceNameMap;
+    private static volatile Map<StorageTypeEnum, AbstractBaseFileService> storageTypeEnumFileServiceMap = Collections.emptyMap();
 
     /**
-     * Map<存储源枚举类型, 存储源 Service>
+     * 缓存每个存储源参数的字段列表，使用线程安全的 ConcurrentHashMap
      */
-    private static Map<StorageTypeEnum, AbstractBaseFileService> storageTypeEnumFileServiceMap = new HashMap<>();
+    private static final Map<Class<?>, Map<String, Field>> PARAM_CLASS_FIELD_NAME_MAP_CACHE = new ConcurrentHashMap<>();
 
     /**
-     * 缓存每个存储源参数的字段列表.
-     */
-    private static final Map<Class<?>, Map<String, Field>> PARAM_CLASS_FIELD_NAME_MAP_CACHE = new HashMap<>();
-
-    /**
-     * 项目启动时, 自动调用数据库已存储的所有存储源进行初始化.
+     * 按存储类型登记各存储类型的 Service 原型, 不初始化具体存储源;
+     * 启用的存储源由 {@link StorageSourceInitializer} 随后逐个调用 {@link #init} 初始化.
      */
     static void load(Map<String, AbstractBaseFileService> storageTypeServiceNameMap) {
-        StorageSourceContext.storageTypeServiceNameMap = storageTypeServiceNameMap;
+        Map<StorageTypeEnum, AbstractBaseFileService> enumMap = new HashMap<>();
         for (AbstractBaseFileService value : storageTypeServiceNameMap.values()) {
-            storageTypeEnumFileServiceMap.put(value.getStorageTypeEnum(), value);
+            enumMap.put(value.getStorageTypeEnum(), value);
         }
+        StorageSourceContext.storageTypeEnumFileServiceMap = Collections.unmodifiableMap(enumMap);
     }
 
 
@@ -84,6 +102,9 @@ public class StorageSourceContext {
      * @return  存储源对应的 Service
      */
     public static AbstractBaseFileService<IStorageParam> getByStorageId(Integer storageId) {
+        if (storageId == null) {
+            throw new InvalidStorageSourceBizException((Integer) null);
+        }
         AbstractBaseFileService<IStorageParam> abstractBaseFileService = DRIVES_SERVICE_MAP.get(storageId);
         if (abstractBaseFileService == null) {
             throw new InvalidStorageSourceBizException(storageId);
@@ -101,6 +122,9 @@ public class StorageSourceContext {
      * @return  存储源对应的 Service
      */
     public static AbstractBaseFileService<?> getByStorageKey(String key) {
+        if (key == null) {
+            return null;
+        }
         Integer storageId = STORAGE_KEY_ID_MAP.get(key);
         if (storageId == null) {
             return null;
@@ -128,17 +152,11 @@ public class StorageSourceContext {
      * @param   type
      *          存储类型: {@link StorageTypeEnum}
      *
-     * @return  指定类型存储源的参数列表. {@link StorageSourceSupport#getStorageSourceParamList(AbstractBaseFileService)} )}}
+     * @return  指定类型存储源的参数列表, 见 {@link StorageSourceSupport#getStorageSourceParamList(AbstractBaseFileService)}
      */
     public static List<StorageSourceParamDef> getStorageSourceParamListByType(StorageTypeEnum type) {
-        return storageTypeServiceNameMap.values().stream()
-                // 根据存储源类型找到第一个匹配的 Service
-                .filter(fileService -> fileService.getStorageTypeEnum() == type)
-                .findFirst()
-                // 获取该 Service 的参数列表
-                .map(StorageSourceSupport::getStorageSourceParamList)
-                // 如果没有找到, 则返回空列表
-                .orElse(Collections.emptyList());
+        AbstractBaseFileService<?> fileService = storageTypeEnumFileServiceMap.get(type);
+        return fileService == null ? Collections.emptyList() : StorageSourceSupport.getStorageSourceParamList(fileService);
     }
 
 
@@ -159,12 +177,21 @@ public class StorageSourceContext {
             throw new InvalidStorageSourceBizException(storageId);
         }
 
-        // 填充初始化参数
         IStorageParam initParam = getInitParam(baseFileService, storageSourceInitDTO.getStorageSourceConfigList());
 
-        // 进行初始化并测试连接
-        baseFileService.init(storageName, storageId, initParam);
-        baseFileService.testConnection();
+        try {
+            baseFileService.init(storageName, storageId, initParam);
+            baseFileService.testConnection();
+        } catch (Exception | Error failure) {
+            try {
+                baseFileService.destroy();
+            } catch (Exception | Error cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            } finally {
+                RefreshTokenCacheBO.removeRefreshTokenInfo(storageId);
+            }
+            throw failure;
+        }
 
         DRIVES_SERVICE_MAP.put(storageId, baseFileService);
         STORAGE_KEY_ID_MAP.put(key, storageId);
@@ -180,12 +207,8 @@ public class StorageSourceContext {
      * @return  存储源对应未初始化的 Service
      */
     private static AbstractBaseFileService<IStorageParam> getInitStorageBeanByStorageType(StorageTypeEnum storageTypeEnum) {
-        for (AbstractBaseFileService<?> value : storageTypeServiceNameMap.values()) {
-            if (Objects.equals(value.getStorageTypeEnum(), storageTypeEnum)) {
-                return SpringUtil.getBean(value.getClass());
-            }
-        }
-        return null;
+        AbstractBaseFileService<?> prototype = storageTypeEnumFileServiceMap.get(storageTypeEnum);
+        return prototype == null ? null : SpringUtil.getBean(prototype.getClass());
     }
 
 
@@ -193,9 +216,7 @@ public class StorageSourceContext {
      * 获取指定存储源的初始化参数.
      */
     private static IStorageParam getInitParam(AbstractBaseFileService<?> baseFileService, List<StorageSourceConfig> storageSourceConfigList) {
-        // 获取存储源实现类的实际 Class
         Class<?> beanTargetClass = AopUtils.getTargetClass(baseFileService);
-        // 获取存储源实现类的实际 Class 的泛型参数类型
         Class<?> paramClass = ClassUtils.getClassFirstGenericsParam(beanTargetClass);
 
         // 获取存储器参数 key -> 存储器 field 对照关系，如果缓存中有，则从缓存中取.
@@ -232,12 +253,10 @@ public class StorageSourceContext {
             PARAM_CLASS_FIELD_NAME_MAP_CACHE.put(paramClass, fieldMap);
         }
 
-        // 实例化参数对象
         IStorageParam iStorageParam = ReflectUtil.newInstance(paramClass.getName());
 
         Map<String, Field> fieldMapCopy = new HashMap<>(fieldMap);
 
-        // 给所有字段填充值
         for (StorageSourceConfig storageSourceConfig : storageSourceConfigList) {
             String name = storageSourceConfig.getName();
             String value = storageSourceConfig.getValue();
@@ -246,7 +265,8 @@ public class StorageSourceContext {
                 ReflectUtil.setFieldValue(iStorageParam, field, value);
                 fieldMapCopy.remove(name);
             } catch (Exception e) {
-                log.warn("存储源 {} 从数据库获取存储源参数进行初始化时为字段 {} 初始化值 {} 失败", baseFileService, name, value, e);
+                log.warn("存储源 {} 从数据库获取存储源参数进行初始化时为字段 {} 初始化失败, value: {}",
+                        baseFileService, name, LogSanitizer.sanitizeValue(name, value), e);
             }
         }
 
@@ -279,29 +299,99 @@ public class StorageSourceContext {
 
 
     /**
-     * 获取所有 AccessToken 机制的存储源, 这些存储源都继承类 {@link RefreshTokenService}.
-     *
-     * @return  获取所有需要刷新 AccessToken 的存储源.
+     * 临时连接测试使用的存储源 ID 序列, 从 -1 递减, 保证并发临时建连互不干扰,
+     * 且为负数永不与真实存储源 ID(正数)冲突.
      */
-    public static Map<Integer, RefreshTokenService> getAllRefreshTokenStorageSource() {
-        Map<Integer, RefreshTokenService> result = new HashMap<>();
+    private static final AtomicInteger TEMP_STORAGE_ID_SEQ = new AtomicInteger(0);
 
-        for (Map.Entry<Integer, AbstractBaseFileService<IStorageParam>> baseFileServiceEntry : DRIVES_SERVICE_MAP.entrySet()) {
-            Integer storageId = baseFileServiceEntry.getKey();
-            AbstractBaseFileService<?> baseFileService = baseFileServiceEntry.getValue();
-            // 如果未初始化成功, 则直接跳过
-            if (BooleanUtils.isNotTrue(baseFileService.isInitialized())) {
-                continue;
-            }
 
-            if (baseFileService instanceof RefreshTokenService) {
-                result.put(storageId, (RefreshTokenService) baseFileService);
-            }
-        }
-
-        return result;
+    /**
+     * 生成下一个临时存储源 ID(负数), 供临时连接测试/路径浏览使用.
+     *
+     * @return  临时存储源 ID(负数)
+     */
+    public static int nextTempStorageId() {
+        // 原子递减并保证恒为负数: 接近 Integer.MIN_VALUE 时复位为 -1, 既避免溢出为正与真实存储源 ID 冲突,
+        // 又消除"读取-判断-复位"非原子带来的并发重复 ID
+        return TEMP_STORAGE_ID_SEQ.updateAndGet(prev -> prev <= Integer.MIN_VALUE + 1 ? -1 : prev - 1);
     }
 
+
+    /**
+     * 判断存储源是否不支持使用未保存参数进行连接探测。
+     *
+     * @param   type
+     *          存储源类型
+     *
+     * @return  是否不支持连接探测
+     */
+    public static boolean isConnectionProbeUnsupported(StorageTypeEnum type) {
+        AbstractBaseFileService<?> service = getByStorageTypeEnum(type);
+        return service instanceof RefreshTokenService rts && !rts.supportsConnectionProbe();
+    }
+
+
+    /**
+     * 使用临时参数列出目录，不加入存储源上下文缓存；结束后销毁服务并清理临时令牌缓存。
+     *
+     * @param   type
+     *          存储源类型
+     *
+     * @param   configList
+     *          存储源参数 name-value 列表
+     *
+     * @param   path
+     *          要列举的相对路径, 为空时列根目录
+     *
+     * @param   tempStorageId
+     *          临时存储源 ID(负数, 由 {@link #nextTempStorageId()} 生成)
+     *
+     * @return  该路径下的文件项列表
+     */
+    public static List<FileItemResult> listFileWithTempConfig(StorageTypeEnum type,
+            List<StorageSourceConfig> configList, String path, int tempStorageId) throws Exception {
+        String folderPath = StringUtils.isEmpty(path) ? StringUtils.SLASH : path;
+        return executeWithTempConfig(type, configList, tempStorageId,
+                baseFileService -> baseFileService.fileListInStorageRoot(folderPath));
+    }
+
+
+    /**
+     * 使用临时参数初始化存储源并执行指定操作，完成后立即销毁，不进入运行时缓存.
+     *
+     * @param   type
+     *          存储源类型
+     * @param   configList
+     *          存储源参数 name-value 列表
+     * @param   tempStorageId
+     *          临时存储源 ID
+     * @param   action
+     *          要执行的临时存储源操作
+     * @param   <T>
+     *          操作结果类型
+     * @return  操作结果
+     */
+    public static <T> T executeWithTempConfig(StorageTypeEnum type, List<StorageSourceConfig> configList,
+            int tempStorageId, TempStorageAction<T> action) throws Exception {
+        AbstractBaseFileService<IStorageParam> baseFileService = getInitStorageBeanByStorageType(type);
+        if (baseFileService == null) {
+            throw new InvalidStorageSourceBizException((Integer) null);
+        }
+
+        IStorageParam initParam = getInitParam(baseFileService, configList);
+        try (StorageContextFlag.Scope ignored = StorageContextFlag.CONNECTION_PROBE.enter()) {
+            baseFileService.init("__temp_connection_test__", tempStorageId, initParam);
+            return action.execute(baseFileService);
+        } finally {
+            try {
+                baseFileService.destroy();
+            } catch (Exception e) {
+                log.warn("临时存储源 Service 销毁失败, tempStorageId: {}", tempStorageId, e);
+            }
+            // 清除临时连接可能写入的 Token 缓存。
+            RefreshTokenCacheBO.removeRefreshTokenInfo(tempStorageId);
+        }
+    }
 
     /**
      * 销毁指定存储源的 Service.
@@ -319,6 +409,12 @@ public class StorageSourceContext {
         }
 
         STORAGE_KEY_ID_MAP.remove(key);
+
+        // 清理 token 缓存
+        RefreshTokenCacheBO.removeRefreshTokenInfo(id);
+
+        // 清理初始化状态缓存
+        InitializationInfoBO.removeInitializationInfo(id);
     }
 
 

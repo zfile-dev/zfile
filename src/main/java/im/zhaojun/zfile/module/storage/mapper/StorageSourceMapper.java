@@ -2,7 +2,6 @@ package im.zhaojun.zfile.module.storage.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
-import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -31,26 +30,6 @@ public interface StorageSourceMapper extends BaseMapper<StorageSource> {
      */
     List<StorageSource> findAllOrderByOrderNum();
 
-
-    /**
-     * 获取存储源 ID 最大值
-     *
-     * @return 存储源 ID 最大值
-     */
-    Integer selectMaxId();
-
-
-    /**
-     * 根据存储源类型获取存储源列表
-     *
-     * @param   type
-     *          存储源类型
-     *
-     * @return  存储源列表
-     */
-    List<StorageSource> findByType(@Param("type") StorageTypeEnum type);
-
-
     /**
      * 根据存储源 ID 设置排序值
      *
@@ -71,28 +50,6 @@ public interface StorageSourceMapper extends BaseMapper<StorageSource> {
      *
      * @return  存储源信息
      */
-	StorageSource findByStorageKey(@Param("storageKey") String storageKey);
-
-
-    /**
-     * 根据存储源 key 获取存储源 id
-     *
-     * @param   storageKey
-     *          存储源 key
-     *
-     * @return  存储源 id
-     */
-    Integer findIdByStorageKey(@Param("storageKey") String storageKey);
-
-
-    /**
-     * 根据存储源 id 获取存储源 key
-     *
-     * @param   id
-     *          存储源 id
-     *
-     * @return  存储源 key
-     */
-    String findKeyById(@Param("id")Integer id);
+    StorageSource findByStorageKey(@Param("storageKey") String storageKey);
 
 }

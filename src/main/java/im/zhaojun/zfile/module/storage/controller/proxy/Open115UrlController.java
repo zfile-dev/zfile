@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@Tag(name = "115 下载跳转", description = "根据 115 文件提取码获取实际下载地址")
 public class Open115UrlController {
 
     public static final String PROXY_DOWNLOAD_LINK_PREFIX = "/open115/url/";
@@ -41,4 +43,5 @@ public class Open115UrlController {
             throw new BizException(ErrorCode.BIZ_UNSUPPORTED_OPERATION_TYPE);
         }
     }
+
 }

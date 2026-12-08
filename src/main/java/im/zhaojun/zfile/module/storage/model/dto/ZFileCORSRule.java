@@ -3,12 +3,14 @@ package im.zhaojun.zfile.module.storage.model.dto;
 import cn.hutool.core.collection.CollUtil;
 import im.zhaojun.zfile.core.util.StringUtils;
 import lombok.Data;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import software.amazon.awssdk.services.s3.model.CORSRule;
 
 import java.io.Serializable;
 import java.util.*;
 
 @Data
+@RegisterReflectionForBinding
 public class ZFileCORSRule implements Serializable {
 
     private String id;

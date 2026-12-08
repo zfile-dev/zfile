@@ -22,14 +22,10 @@ public class FileItemRequest {
     @Schema(title = "请求路径", example = "/")
     private String path;
 
-	@Schema(title = "文件夹密码, 如果文件夹需要密码才能访问，则支持请求密码", example = "123456")
-	private String password;
+    @Schema(title = "文件夹密码, 如果文件夹需要密码才能访问，则支持请求密码", example = "123456")
+    private String password;
 
     public void handleDefaultValue() {
-        if (StringUtils.isEmpty(path)) {
-            path = "/";
-        }
-		// 自动补全路径, 如 a 补全为 /a/
         path = StringUtils.concat(path);
     }
 

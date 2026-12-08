@@ -37,10 +37,7 @@ public class NaturalOrderComparator implements Comparator<String> {
     private int compareRight(String a, String b) {
         int bias = 0, ia = 0, ib = 0;
 
-        // The longest run of digits wins. That aside, the greatest
-        // value wins, but we can't know that it will until we've scanned
-        // both numbers to know that they have the same magnitude, so we
-        // remember it in BIAS.
+        // 数字串先比较位数；位数相同时，再使用 bias 中记录的首个不同数字决定大小。
         for (; ; ia++, ib++) {
             char ca = charAt(a, ia);
             char cb = charAt(b, ib);

@@ -2,34 +2,42 @@ package im.zhaojun.zfile.module.storage.support.sftp;
 
 import cn.hutool.extra.ssh.Sftp;
 import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Session;
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.storage.constant.StorageSourceConnectionProperties;
+import im.zhaojun.zfile.module.storage.support.AbstractPooledClientFactory;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.pool2.BasePooledObjectFactory;
-import org.apache.commons.pool2.PooledObject;
-import org.apache.commons.pool2.impl.DefaultPooledObject;
 
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 @Slf4j
-public class SFtpClientFactory extends BasePooledObjectFactory<Sftp> {
+public class SFtpClientFactory extends AbstractPooledClientFactory<Sftp> {
 
     private final String host;
+
     private final int port;
+
     private final String username;
+
     private final String password;
+
     private final String privateKey;
+
     private final String passphrase;
 
     private final Charset charset;
 
-    static {
-        JSch.setConfig("StrictHostKeyChecking", "no");
-    }
+    private final SftpHostKeyVerifier hostKeyVerifier;
 
-    public SFtpClientFactory(String host, int port, String username, String password, String privateKey, String passphrase, Charset charset) {
+    /**
+     * @param   hostKeyVerifier
+     *          主机密钥校验，为 null 时不校验
+     */
+    public SFtpClientFactory(String host, int port, String username, String password, String privateKey, String passphrase,
+                             Charset charset, SftpHostKeyVerifier hostKeyVerifier) {
         this.host = host;
         this.port = port;
         this.username = username;
@@ -37,6 +45,7 @@ public class SFtpClientFactory extends BasePooledObjectFactory<Sftp> {
         this.privateKey = privateKey;
         this.passphrase = passphrase;
         this.charset = charset;
+        this.hostKeyVerifier = hostKeyVerifier;
     }
 
     @Override
@@ -54,33 +63,39 @@ public class SFtpClientFactory extends BasePooledObjectFactory<Sftp> {
             }
             jsch.addIdentity(username, privateKey.getBytes(StandardCharsets.UTF_8), null, passphraseBytes);
         }
+        connect(session);
         Sftp sftp = new Sftp(session, charset, StorageSourceConnectionProperties.DEFAULT_CONNECTION_TIMEOUT_MILLIS);
-        log.debug("Creating object: {}", sftp);
+        if (log.isDebugEnabled()) {
+            log.debug("Creating object: {}", sftp);
+        }
         return sftp;
     }
 
-    @Override
-    public PooledObject<Sftp> wrap(Sftp sftpClient) {
-        return new DefaultPooledObject(sftpClient);
-    }
-
-    @Override
-    public boolean validateObject(PooledObject<Sftp> p) {
-        String pwd = null;
-        try {
-            pwd = p.getObject().pwd();
-        } catch (Exception fex) {
-            // ignore
+    private void connect(Session session) throws JSchException {
+        if (hostKeyVerifier == null) {
+            session.setConfig("StrictHostKeyChecking", "no");
+            session.connect(StorageSourceConnectionProperties.DEFAULT_CONNECTION_TIMEOUT_MILLIS);
+            return;
         }
-        boolean isValid = pwd != null;
-        log.debug("Validating object: {} isValid: {}", p.getObject(), isValid);
-        return isValid;
-    }
-
-    @Override
-    public void destroyObject(PooledObject<Sftp> p) throws Exception {
-        p.getObject().close();
-        log.debug("Destroying object: {}", p.getObject());
+        SftpHostKeyVerifier.SessionCheck check = hostKeyVerifier.newSessionCheck();
+        session.setHostKeyRepository(check);
+        session.setConfig("StrictHostKeyChecking", "yes");
+        session.setConfig("server_host_key", hostKeyVerifier.preferredAlgorithms(JSch.getConfig("server_host_key")));
+        try {
+            session.connect(StorageSourceConnectionProperties.DEFAULT_CONNECTION_TIMEOUT_MILLIS);
+        } catch (JSchException e) {
+            BizException mismatch = hostKeyVerifier.mismatchException(check);
+            if (mismatch != null) {
+                throw mismatch;
+            }
+            throw e;
+        }
+        try {
+            hostKeyVerifier.confirm(check);
+        } catch (BizException e) {
+            session.disconnect();
+            throw e;
+        }
     }
 
 }

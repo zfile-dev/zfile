@@ -1,6 +1,6 @@
 package im.zhaojun.zfile.module.link.model.entity;
 
-import cn.hutool.core.date.DateUtil;
+import im.zhaojun.zfile.core.util.DateUtils;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -24,14 +24,14 @@ public class ShortLink implements Serializable {
     private static final long serialVersionUID = 1L;
 
     /**
-     * 永久直链失效时间为 -1
+     * 请求参数中表示永久短链的失效时间
      */
     public static final Long PERMANENT_EXPIRE_TIME = -1L;
 
     /**
-     * 永久直链失效日期为 9999-12-31
+     * 数据库中永久短链的失效日期
      */
-    public static final Date PERMANENT_EXPIRE_DATE = DateUtil.parseDate("9999-12-31");
+    public static final Date PERMANENT_EXPIRE_DATE = DateUtils.parseDate("9999-12-31");
 
     @TableId(value = "id", type = IdType.AUTO)
     @Schema(title = "ID, 新增无需填写", example = "1")
@@ -61,6 +61,10 @@ public class ShortLink implements Serializable {
     @TableField(value = "expire_date")
     @Schema(title = "过期时间", example = "2021-11-23 10:05")
     private Date expireDate;
+
+    @TableField(value = "user_id")
+    @Schema(title = "创建用户 ID", example = "1")
+    private Integer userId;
 
 
 }

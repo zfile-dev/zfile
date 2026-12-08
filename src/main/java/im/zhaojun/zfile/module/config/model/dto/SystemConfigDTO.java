@@ -1,16 +1,23 @@
 package im.zhaojun.zfile.module.config.model.dto;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
+import im.zhaojun.zfile.module.config.model.enums.HeaderLayoutEnum;
 import im.zhaojun.zfile.module.config.annotation.JSONStringParse;
+import im.zhaojun.zfile.module.config.model.enums.FileActionModeEnum;
 import im.zhaojun.zfile.module.config.model.enums.FileClickModeEnum;
+import im.zhaojun.zfile.module.config.model.enums.GuestHomepageModeEnum;
+import im.zhaojun.zfile.module.config.model.enums.GuestHomepageScopeEnum;
+import im.zhaojun.zfile.module.config.model.enums.RootViewModeEnum;
+import im.zhaojun.zfile.module.dns.enums.DnsModeEnum;
+import im.zhaojun.zfile.module.dns.result.DnsCheckResult;
 import im.zhaojun.zfile.module.link.model.enums.RefererTypeEnum;
+import im.zhaojun.zfile.module.user.model.enums.LoginCaptchaModeEnum;
 import im.zhaojun.zfile.module.user.model.enums.LoginLogModeEnum;
-import im.zhaojun.zfile.module.user.model.enums.LoginVerifyModeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import org.springframework.aot.hint.MemberCategory;
+import org.springframework.aot.hint.annotation.RegisterReflection;
 
 import java.io.Serializable;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -20,6 +27,8 @@ import java.util.List;
  */
 @Data
 @Schema(description = "系统设置类")
+// SystemConfigLoader 会枚举并直接读写 DTO 字段，不能只依赖 MVC/Jackson 自动推导。
+@RegisterReflection(memberCategories = MemberCategory.ACCESS_DECLARED_FIELDS)
 public class SystemConfigDTO implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -27,19 +36,14 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "站点名称", example = "ZFile Site Name")
     private String siteName;
 
-    @Schema(title = "用户名", example = "admin")
-    @Deprecated
-    private String username;
-
-    @Schema(title = "头像地址", example = "https://cube.elemecdn.com/3/7c/3ea6beec64369c2642b92c6726f1epng.png")
-    private String avatar;
-
     @Schema(title = "备案号", example = "冀ICP备12345678号-1")
     private String icp;
 
-    @JsonIgnore
-    @Deprecated
-    private String password;
+    @Schema(title = "备案跳转地址", example = "https://beian.miit.gov.cn")
+    private String icpLink;
+
+    @Schema(title = "登录页是否显示备案号", example = "true")
+    private Boolean loginShowIcp;
 
     @Schema(title = "自定义 JS")
     private String customJs;
@@ -47,11 +51,29 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "自定义 CSS")
     private String customCss;
 
+    @Schema(title = "登录页自定义 CSS")
+    private String loginCustomCss;
+
+    @Schema(title = "登录页自定义 JS")
+    private String loginCustomJs;
+
+    @Schema(title = "管理后台自定义 CSS")
+    private String adminCustomCss;
+
+    @Schema(title = "管理后台自定义 JS")
+    private String adminCustomJs;
+
     @Schema(title = "列表尺寸", description ="large:大,default:中,small:小", example = "default")
     private String tableSize;
 
-    @Schema(title = "是否显示文档区", example = "true")
-    private Boolean showDocument;
+    @Schema(title = "网络代理连通性测试目标地址", example = "https://www.google.com/generate_204")
+    private String proxyTestTargetUrl;
+
+    @Schema(title = "网络代理连通性测试连接超时秒数", example = "5")
+    private Integer proxyTestConnectTimeoutSecond;
+
+    @Schema(title = "网络代理连通性测试响应超时秒数", example = "10")
+    private Integer proxyTestReadTimeoutSecond;
 
     @Schema(title = "网站公告", example = "ZFile 网站公告")
     private String announcement;
@@ -65,11 +87,8 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "移动端页面布局", description ="full:全屏,center:居中", example = "full")
     private String mobileLayout;
 
-    @Schema(title = "移动端显示文件大小", description = "仅适用列表视图", example = "true")
-    private Boolean mobileShowSize;
-
-    @Schema(title = "是否显示生成直链功能（含直链和路径短链）", example = "true")
-    private Boolean showLinkBtn;
+    @Schema(title = "是否启用文件收藏功能", description = "全局开关，关闭后隐藏收藏入口并拒绝新增/取消收藏", example = "true")
+    private Boolean favoriteEnabled;
 
     @Schema(title = "是否显示生成短链功能", example = "true")
     private Boolean showShortLink;
@@ -98,14 +117,34 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "自定义kkFileView后缀格式")
     private String customKkFileViewSuffix;
 
+    @Schema(title = "预览器优先级配置",
+            description = "JSON 字符串：key 为预览器类型，value 为优先级（数字越小优先级越高）",
+            example = "{\"video\":0,\"audio\":0,\"image\":0,\"pdf\":0,\"text\":1,\"office\":2,\"three3d\":3,\"kkfileview\":4}")
+    private String previewerPriority;
+
     @Schema(title = "直链地址前缀")
     private String directLinkPrefix;
 
     @Schema(title = "直链 Referer 防盗链类型")
     private RefererTypeEnum refererType;
 
-    @Schema(title = "是否记录下载日志", example = "true")
-    private Boolean recordDownloadLog;
+    @Schema(title = "是否记录直链下载日志", example = "true")
+    private Boolean recordDirectLinkDownloadLog;
+
+    @Schema(title = "是否记录短链下载日志", example = "true")
+    private Boolean recordShortLinkDownloadLog;
+
+    @Schema(title = "是否记录代理下载日志", example = "true")
+    private Boolean recordProxyDownloadLog;
+
+    @Schema(title = "是否记录前端下载日志（文件列表、分享页下载）", example = "true")
+    private Boolean recordFrontendDownloadLog;
+
+    @Schema(title = "是否记录预览日志", example = "false")
+    private Boolean recordPreviewLog;
+
+    @Schema(title = "是否允许在线预览可执行内容（HTML/SVG 等）", description = "开启后此类文件会在本站域名下直接渲染，上传者可借此实施 XSS 攻击，建议仅在全部上传者均可信时开启", example = "false")
+    private Boolean allowActiveContentPreview;
 
     @Schema(title = "直链 Referer 是否允许为空")
     private Boolean refererAllowEmpty;
@@ -113,24 +152,20 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "直链 Referer 值")
     private String refererValue;
 
-    /**
-     * 废弃的字段，改为使用 {@link #adminTwoFactorVerify} 和 {@link #loginVerifySecret} 代替
-     */
-    @Schema(title = "管理员登陆验证方式，目前仅支持 2FA 认证或关闭")
-    @Deprecated
-    private LoginVerifyModeEnum loginVerifyMode;
+    @Schema(title = "是否启用登录 Turnstile 校验", example = "false")
+    private Boolean loginTurnstileEnable;
 
-    @Schema(title = "登陆验证 Secret")
-    private String loginVerifySecret;
+    @Schema(title = "登录 Turnstile Site Key")
+    private String loginTurnstileSiteKey;
 
-    @Schema(title = "是否启用登陆验证码", example = "true")
-    private Boolean loginImgVerify;
+    @Schema(title = "登录 Turnstile Secret Key")
+    private String loginTurnstileSecretKey;
 
-    @Schema(title = "是否为管理员启用双因素认证", example = "true")
-    private Boolean adminTwoFactorVerify;
+    @Schema(title = "首页视图模式", description = "all: 展示全部存储源, first: 自动打开首个存储源, mixed: 仅有一个可用存储源时自动打开，否则展示全部存储源", example = "mixed")
+    private RootViewModeEnum rootViewMode;
 
-    @Schema(title = "根目录是否显示所有存储源", description ="勾选则根目录显示所有存储源列表, 反之会自动显示第一个存储源的内容.", example = "true", requiredMode = Schema.RequiredMode.REQUIRED)
-    private Boolean rootShowStorage;
+    @Schema(title = "启用前台目录树", example = "true")
+    private Boolean fileTreeEnabled;
 
     @Schema(title = "强制后端地址", description ="强制指定生成直链，短链，获取回调地址时的地址。", example = "http://xxx.example.com")
     private String forceBackendAddress;
@@ -138,8 +173,30 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "前端域名", description ="前端域名，前后端分离情况下需要配置.", example = "http://xxx.example.com")
     private String frontDomain;
 
-    @Schema(title = "是否在前台显示登陆按钮", example = "true")
+    @Schema(title = "DNS 模式", description = "system/custom", example = "system")
+    private DnsModeEnum dnsMode;
+
+    @Schema(title = "自定义 DNS 地址", example = "223.5.5.5")
+    private String customDnsServer;
+
+    @JSONStringParse
+    @Schema(title = "最近一次 DNS 检测详情")
+    private DnsCheckResult dnsLastCheckDetails;
+
+    @Schema(title = "是否关闭 DNS 登录提醒", description = "true 关闭登录后 DNS 异常弹窗，检测与状态仍保留", example = "false")
+    private Boolean dnsLoginNotifyDisabled;
+
+    @Schema(title = "是否在前台显示登录按钮", example = "true")
     private Boolean showLogin;
+
+    @Schema(title = "是否启用 Passkey 登录", example = "false")
+    private Boolean passkeyEnable;
+
+    @Schema(title = "登录页是否自动启用 Passkey", description = "仅对支持 Conditional UI 的浏览器生效", example = "false")
+    private Boolean passkeyAutoLogin;
+
+    @Schema(title = "是否启用双因素认证功能", example = "true")
+    private Boolean twoFactorEnable;
 
     @Schema(title = "安全登录入口", description = "用于隐藏默认登录地址的安全入口，不包含 '/'", example = "admin")
     private String secureLoginEntry;
@@ -147,7 +204,7 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "登录日志模式", example = "all")
     private LoginLogModeEnum loginLogMode;
 
-    @Schema(title = "RAS Hex Key", example = "r2HKbzc1DfvOs5uHhLn7pA==")
+    @Schema(title = "AES 密钥 (Hex)", example = "3f9c2a7d41b85e06c1d4f8a92b7e6035")
     private String rsaHexKey;
 
     @Schema(title = "默认文件点击习惯", example = "click")
@@ -156,8 +213,17 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "移动端默认文件点击习惯", example = "click")
     private FileClickModeEnum mobileFileClickMode;
 
-    @Schema(title = "授权码", example = "e619510f-cdcd-f657-6c5e-2d12e9a28ae5")
-    private String authCode;
+    @Schema(title = "默认文件夹点击习惯", example = "click")
+    private FileClickModeEnum folderClickMode;
+
+    @Schema(title = "移动端默认文件夹点击习惯", example = "click")
+    private FileClickModeEnum mobileFolderClickMode;
+
+    @Schema(title = "PC 端操作菜单模式", example = "context")
+    private FileActionModeEnum actionMode;
+
+    @Schema(title = "移动端操作菜单模式", example = "both")
+    private FileActionModeEnum mobileActionMode;
 
     @Schema(title = "最大同时上传文件数", example = "5")
     private Integer maxFileUploads;
@@ -165,7 +231,7 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "onlyOffice 在线预览地址", example = "http://office.zfile.vip")
     private String onlyOfficeUrl;
 
-    @Schema(title = "onlyOffice Secret", example = "X9rBGypwWE86Lca8e4Mo55iHFoiyh9ed")
+    @Schema(title = "onlyOffice Secret", example = "YOUR_ONLY_OFFICE_SECRET")
     private String onlyOfficeSecret;
 
     @Schema(title = "kkFileView 在线预览地址", example = "http://kkfile.zfile.vip")
@@ -174,23 +240,17 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "kkFileView 预览方式", example = "iframe/newTab")
     private String kkFileViewOpenMode;
 
-    @Schema(title = "启用 WebDAV", example = "true")
-    private Boolean webdavEnable;
+    @Schema(title = "kkFileView 弹窗显示新标签按钮", example = "true")
+    private Boolean kkFileViewShowNewTabButton;
 
-    @Schema(title = "WebDAV 服务器中转下载", example = "true")
-    private Boolean webdavProxy;
+    @Schema(title = "kkFileView 实例访问密钥")
+    private String kkFileViewAccessKey;
 
-    @Schema(title = "WebDAV 匿名用户访问", example = "true")
-    private Boolean webdavAllowAnonymous;
+    @Schema(title = "启用 kkFileView 动态水印")
+    private Boolean kkFileViewWatermarkEnabled;
 
-    @Schema(title = "WebDAV 账号", example = "admin")
-    private String webdavUsername;
-
-    @Schema(title = "WebDAV 密码", example = "123456")
-    private String webdavPassword;
-
-    @Schema(title = "是否允许路径直链可直接访问", example = "true", requiredMode = Schema.RequiredMode.REQUIRED)
-    private Boolean allowPathLinkAnonAccess;
+    @Schema(title = "kkFileView 水印模板，支持 {siteName}、{username}、{time}")
+    private String kkFileViewWatermarkText;
 
     @Schema(title = "默认最大显示文件数", example = "1000")
     private Integer maxShowSize;
@@ -204,10 +264,13 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "默认排序方向", example = "asc")
     private String defaultSortOrder;
 
+    @Schema(title = "文件夹始终排在文件前面", example = "true")
+    private Boolean folderFirst;
+
     @Schema(title = "站点 Home 名称", example = "xxx 的小站")
     private String siteHomeName;
 
-    @Schema(title = "站点 Home Logo", example = "true")
+    @Schema(title = "站点 Home Logo", example = "https://www.zfile.vip/logo.png")
     private String siteHomeLogo;
 
     @Schema(title = "站点 Logo 点击后链接", example = "https://www.zfile.vip")
@@ -216,16 +279,19 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "站点 Logo 链接打开方式", example = "_blank")
     private String siteHomeLogoTargetMode;
 
+    @Schema(title = "前台页头布局", description = "dual：双层导航；single：单行导航", example = "dual")
+    private HeaderLayoutEnum headerLayout;
+
     @Schema(title = "管理员页面点击 Logo 回到首页打开方式", example = "_blank")
     private String siteAdminLogoTargetMode;
 
     @Schema(title = "管理员页面点击版本号打开更新日志", example = "true")
     private Boolean siteAdminVersionOpenChangeLog;
 
-    @Schema(title = "限制直链下载秒数", example = "_blank")
+    @Schema(title = "限制直链下载秒数", example = "60")
     private Integer linkLimitSecond;
 
-    @Schema(title = "限制直链下载次数", example = "_blank")
+    @Schema(title = "限制直链下载次数", example = "10")
     private Integer linkDownloadLimit;
 
     @Schema(title = "网站 favicon 图标地址", example = "https://www.example.com/favicon.ico")
@@ -238,6 +304,9 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "是否默认记住密码", example = "true")
     private Boolean defaultSavePwd;
 
+    @Schema(title = "是否显示密码文件夹锁图标", description = "关闭后文件列表不再展示密码文件夹的锁图标（不影响进入文件夹时的密码校验）", example = "true")
+    private Boolean showFolderPasswordBadge;
+
     @Schema(title = "普通下载是否启用确认弹窗", example = "true")
     private Boolean enableNormalDownloadConfirm;
 
@@ -247,70 +316,158 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "批量下载是否启用确认弹窗", example = "true")
     private Boolean enableBatchDownloadConfirm;
 
-    /**
-     * 废弃的字段，不再使用悬浮菜单
-     */
-    @Deprecated
-    @Schema(title = "是否启用 hover 菜单", example = "true")
-    private Boolean enableHoverMenu;
-
     @Schema(title = "访问 ip 黑名单", example = "162.13.1.0/24\n192.168.1.1")
     private String accessIpBlocklist;
 
     @Schema(title = "访问 ua 黑名单", example = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36*")
     private String accessUaBlocklist;
 
-    @Schema(title = "匿名用户首页显示内容")
+    @Schema(title = "登录图片验证码模式", example = "afterFailures")
+    private LoginCaptchaModeEnum loginCaptchaMode;
+
+    @Schema(title = "登录图片验证码失败次数阈值", example = "3")
+    private Integer loginCaptchaFailThreshold;
+
+    @Schema(title = "登录图片验证码重置窗口（分钟）", example = "10")
+    private Integer loginCaptchaResetWindowMinutes;
+
+    @Schema(title = "是否启用 IP 登录锁定", example = "false")
+    private Boolean loginIpLockEnabled;
+
+    @Schema(title = "IP 登录失败次数阈值", example = "5")
+    private Integer loginIpFailThreshold;
+
+    @Schema(title = "IP 登录失败统计窗口（分钟）", example = "10")
+    private Integer loginIpFailWindowMinutes;
+
+    @Schema(title = "IP 登录锁定时长（分钟）", example = "15")
+    private Integer loginIpLockMinutes;
+
+    @Schema(title = "密码最低强度", description = "1=较弱,2=中等,3=较强；新密码必须达到该档位", example = "3")
+    private Integer passwordMinStrength;
+
+    @Schema(title = "密码过期天数", description = "0 表示不限制；超过该天数未改密则登录时强制改密", example = "0")
+    private Integer passwordExpireDays;
+
+    @Schema(title = "密码历史不可重复次数", description = "0 表示不校验；新密码不能与最近 N 次（含当前）相同", example = "3")
+    private Integer passwordHistoryCount;
+
+    @Schema(title = "密码最少位数", description = "新密码最少长度，默认 8", example = "8")
+    private Integer passwordMinLength;
+
+    @Schema(title = "修改密码后注销其他会话", description = "为 true 时，用户或管理员修改密码后注销该用户的登录会话，修改者本人当前会话保留", example = "true")
+    private Boolean passwordChangeLogoutSessions;
+
+    @Schema(title = "访客首页模式", example = "customHtml")
+    private GuestHomepageModeEnum guestHomepageMode;
+
+    @Schema(title = "访客首页策略作用范围", example = "fileHome")
+    private GuestHomepageScopeEnum guestHomepageScope;
+
+    @Schema(title = "访客首页标题")
+    private String guestHomepageTitle;
+
+    @Schema(title = "访客首页文本内容")
+    private String guestHomepageMessage;
+
+    @Schema(title = "访客首页是否显示登录按钮", example = "true")
+    private Boolean guestHomepageShowLoginButton;
+
+    @Schema(title = "访客首页显示内容")
     private String guestIndexHtml;
 
-    public String getAnnouncement() {
-        return announcement == null ? "" : announcement;
-    }
+    @Schema(title = "tus 上传缓存存储路径", example = "/tmp/tus")
+    private String tusStoragePath;
 
-    public List<LinkExpireDTO> getLinkExpireTimes() {
-        if (linkExpireTimes == null) {
-            LinkExpireDTO linkExpireDTO = new LinkExpireDTO();
-            linkExpireDTO.setValue(1);
-            linkExpireDTO.setUnit("d");
-            linkExpireDTO.setSeconds(86400L);
-            linkExpireTimes = new ArrayList<>();
-            linkExpireTimes.add(linkExpireDTO);
-        }
-        return linkExpireTimes;
-    }
+    @Schema(title = "tus 上传会话过期时间（毫秒）", example = "86400000")
+    private Long tusUploadExpiration;
 
-    public String getLayout() {
-        return layout == null ? "full" : layout;
-    }
+    @Schema(title = "tus 上传分片大小（字节）", example = "5242880")
+    private Integer tusChunkSize;
 
-    public String getMobileLayout() {
-        return mobileLayout == null ? getLayout() : mobileLayout;
-    }
+    @Schema(title = "tus 单文件最大上传大小（字节）", example = "10737418240")
+    private Long tusMaxUploadSize;
 
-    /**
-     * 获取普通下载是否启用确认弹窗配置.
-     *
-     * @return  若为空则返回 true
-     */
-    public Boolean getEnableNormalDownloadConfirm() {
-        return enableNormalDownloadConfirm == null ? Boolean.TRUE : enableNormalDownloadConfirm;
-    }
+    @Schema(title = "会话有效期可选项(分钟)", description = "0表示仅本次，-1表示永不过期", example = "[0, 60, 1440, 10080, 43200, -1]")
+    @JSONStringParse
+    private List<Integer> sessionExpireOptions;
 
-    /**
-     * 获取打包下载是否启用确认弹窗配置.
-     *
-     * @return  若为空则返回 true
-     */
-    public Boolean getEnablePackageDownloadConfirm() {
-        return enablePackageDownloadConfirm == null ? Boolean.TRUE : enablePackageDownloadConfirm;
-    }
+    @Schema(title = "默认会话有效期(分钟)", description = "0表示仅本次，-1表示永不过期", example = "10080")
+    private Integer sessionExpireDefault;
 
-    /**
-     * 获取批量下载是否启用确认弹窗配置.
-     *
-     * @return  若为空则返回 true
-     */
-    public Boolean getEnableBatchDownloadConfirm() {
-        return enableBatchDownloadConfirm == null ? Boolean.TRUE : enableBatchDownloadConfirm;
-    }
+    @Schema(title = "分享有效期可选项(分钟)", description = "-1 表示永久，-2 表示自定义日期，正数为分钟时长", example = "[-1, 10080, 43200, -2]")
+    @JSONStringParse
+    private List<Integer> shareExpireOptions;
+
+    @Schema(title = "默认分享有效期(分钟)", description = "-1 表示永久，正数为分钟时长", example = "10080")
+    private Integer shareExpireDefault;
+
+    @Schema(title = "分享允许匿名访问", description = "关闭后未登录访客需先登录才能查看分享", example = "true")
+    private Boolean shareAllowAnonymous;
+
+    @Schema(title = "管理员登录后跳转地址", description = "管理员登录后默认跳转的地址，优先级高于 URL 参数中的 redirect", example = "/admin/storage")
+    private String adminLoginRedirect;
+
+    @Schema(title = "OneDrive 上传分片大小（字节）", example = "10485760")
+    private Integer onedriveChunkSize;
+
+    @Schema(title = "S3 上传分片大小（字节）", example = "5242880")
+    private Integer s3ChunkSize;
+
+    @Schema(title = "又拍云上传分片大小（字节）", example = "5242880")
+    private Integer upyunChunkSize;
+
+    @Schema(title = "上传忽略文件规则", description = "多个规则用换行分隔，支持 * 通配符，匹配文件名", example = ".DS_Store\nThumbs.db\ndesktop.ini\n._*")
+    private String uploadIgnorePatterns;
+
+    @Schema(title = "自定义客户端真实 IP 请求头",
+            description = "用于在 CDN/反向代理场景下识别客户端真实 IP 的请求头列表，多个请求头用换行分隔，按顺序匹配。常见取值如 CF-Connecting-IP、EO-Connecting-IP、True-Client-IP 等。",
+            example = "CF-Connecting-IP\nEO-Connecting-IP\nTrue-Client-IP")
+    private String customClientIpHeaders;
+
+    @Schema(title = "可信代理 IP/CIDR",
+            description = "只有 TCP 对端地址命中这些规则时，才信任客户端真实 IP 请求头。多个规则用换行分隔。",
+            example = "127.0.0.1/32\n10.0.0.0/8")
+    private String trustedProxyCidrs;
+
+    @Schema(title = "仪表盘区块排序", description = "管理后台仪表盘各区块的显示顺序（全局共享一套）", example = "[\"kpi\",\"monitor\",\"security\",\"mounts\",\"system\"]")
+    @JSONStringParse
+    private List<String> dashboardSectionOrder;
+
+    @Schema(title = "监控图平滑(EWMA)开关", description = "是否对监控趋势图曲线启用指数加权移动平均(EWMA)平滑", example = "true")
+    private Boolean monitorEwmaEnabled;
+
+    @Schema(title = "是否允许用户自主注册", example = "false")
+    private Boolean registrationEnabled;
+
+    @Schema(title = "注册时是否必须验证邮箱", example = "false")
+    private Boolean registrationEmailVerificationEnabled;
+
+    @Schema(title = "注册时是否必须填写邀请码", example = "false")
+    private Boolean registrationInviteRequired;
+
+    @Schema(title = "注册时是否启用图片验证码", example = "false")
+    private Boolean registrationImageCaptchaEnabled;
+
+    @Schema(title = "注册时是否启用 Cloudflare Turnstile", example = "false")
+    private Boolean registrationTurnstileEnabled;
+
+    @Schema(title = "注册 Cloudflare Turnstile Site Key")
+    private String registrationTurnstileSiteKey;
+
+    @Schema(title = "注册 Cloudflare Turnstile Secret Key")
+    private String registrationTurnstileSecretKey;
+
+    @Schema(title = "邮箱验证码有效期（分钟）", example = "10")
+    private Integer registrationEmailCodeExpireMinutes;
+
+    @Schema(title = "邮箱验证码重发间隔（秒）", example = "60")
+    private Integer registrationEmailCodeResendSeconds;
+
+    @Schema(title = "是否允许用户通过邮箱找回密码", example = "false")
+    private Boolean passwordResetEnabled;
+
+    @Schema(title = "是否允许使用邮箱验证码登录", example = "false")
+    private Boolean emailLoginEnabled;
+
 }

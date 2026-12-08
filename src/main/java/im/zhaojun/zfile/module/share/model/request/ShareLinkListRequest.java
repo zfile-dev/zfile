@@ -1,7 +1,7 @@
 package im.zhaojun.zfile.module.share.model.request;
 
 import cn.hutool.core.util.StrUtil;
-import im.zhaojun.zfile.core.model.request.PageQueryRequest;
+import im.zhaojun.zfile.core.model.request.PaginationRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -10,15 +10,15 @@ import org.springframework.format.annotation.DateTimeFormat;
 import java.util.Date;
 
 /**
- * 用户分享列表分页请求对象.
+ * 分享列表分页请求对象, 用户的分享列表与管理员分享管理共用.
  */
 @EqualsAndHashCode(callSuper = true)
 @Data
-@Schema(description = "用户分享列表分页请求")
-public class ShareLinkListRequest extends PageQueryRequest {
+@Schema(description = "分享列表分页请求")
+public class ShareLinkListRequest extends PaginationRequest {
 
     /**
-     * 关键词，支持分享 key、名称模糊搜索.
+     * 关键词，模糊匹配分享 key、分享路径和分享项的原始 JSON（含文件名）.
      */
     @Schema(title = "搜索关键词")
     private String keyword;
@@ -36,6 +36,15 @@ public class ShareLinkListRequest extends PageQueryRequest {
     private String storageKey;
 
     /**
+     * 所属用户，仅用于管理员列表和导出；用户端始终查询当前登录用户。
+     */
+    @Schema(title = "所属用户 ID")
+    private Integer userId;
+
+    @Schema(title = "用户关键词", description = "仅用于管理员列表和导出，模糊匹配用户名、昵称或邮箱，与用户 ID 互斥")
+    private String userKeyword;
+
+    /**
      * 创建时间起始.
      */
     @Schema(title = "创建时间起始", example = "2024-01-01 00:00:00")
@@ -49,24 +58,20 @@ public class ShareLinkListRequest extends PageQueryRequest {
     @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private Date createDateEnd;
 
+    /**
+     * 是否忽略文件夹密码筛选，支持 all / yes / no.
+     */
+    @Schema(title = "是否忽略文件夹密码", allowableValues = {"all", "yes", "no"})
+    private String ignoreFolderPassword;
+
     public void handleDefaultValue() {
-        if (getPage() == null || getPage() < 1) {
-            setPage(1);
-        }
-        if (getLimit() == null || getLimit() < 1) {
-            setLimit(10);
-        }
-        if (getLimit() > 100) {
-            setLimit(100);
-        }
-        if (StrUtil.isBlank(getOrderBy())) {
-            setOrderBy("create_date");
-        }
-        if (StrUtil.isBlank(getOrderDirection())) {
-            setOrderDirection("desc");
-        }
+        normalizePagination();
         if (StrUtil.isBlank(status)) {
             status = "all";
         }
+        if (StrUtil.isBlank(ignoreFolderPassword)) {
+            ignoreFolderPassword = "all";
+        }
     }
+
 }

@@ -1,15 +1,15 @@
 package im.zhaojun.zfile.module.storage.controller.helper;
 
-import cn.hutool.cache.Cache;
-import cn.hutool.cache.CacheUtil;
 import cn.hutool.core.codec.Base64;
-import cn.hutool.core.lang.func.Func0;
-import cn.hutool.http.HttpRequest;
-import cn.hutool.http.HttpResponse;
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.annotation.JSONField;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import tools.jackson.databind.node.ObjectNode;
+import im.zhaojun.zfile.core.exception.core.SystemException;
+import im.zhaojun.zfile.core.util.RateLimiter;
+import im.zhaojun.zfile.core.util.json.JsonUtil;
+import im.zhaojun.zfile.module.storage.support.Open115ApiClient;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
+import org.springframework.http.HttpMethod;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.interceptor.Context;
@@ -19,16 +19,26 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.SdkHttpRequest;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3ClientBuilder;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.endpoints.S3EndpointProvider;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
+import java.lang.ref.WeakReference;
 import java.net.URI;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.*;
-import java.util.function.Supplier;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 
 @Slf4j
 public class Open115UploadUtils {
@@ -39,24 +49,38 @@ public class Open115UploadUtils {
 
     private static final String GET_TOKEN_PATH = "/open/upload/get_token";
 
+    private static final Pattern OSS_SERVICE_HOST = Pattern.compile("oss(?:-[a-z0-9-]+)?\\.aliyuncs\\.com", Pattern.CASE_INSENSITIVE);
+
     private static final Integer FAST_UPLOAD_STATUS = 2;
 
     private static final Integer NORMAL_UPLOAD_STATUS = 1;
 
-    private static final MessageDigest digest;
+    /**
+     * 二次验证最多重新提交的轮数。每轮 115 都会换新的 sign_key 与字节范围，正常流程只需 1 到 2 轮，
+     * 服务端持续返回 status=7、code=701 时在此处终止，避免无限重复请求。
+     */
+    private static final int MAX_SIGN_CHALLENGE_ROUNDS = 4;
 
-    static {
-        try {
-            digest = MessageDigest.getInstance("SHA-1");
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
-        }
+    private static final Map<String, WeakReference<AccountBudget>> ACCOUNT_BUDGETS = new WeakHashMap<>();
+
+    private final Open115ApiClient api;
+
+    private final Function<URI, S3ClientBuilder> clientBuilder;
+
+    private UploadTokenResponse.Data credentials;
+
+    private String credentialToken;
+
+    private AccountBudget budget;
+
+    public Open115UploadUtils(Open115ApiClient api) {
+        this(api, endpoint -> S3Client.builder().endpointOverride(endpoint));
     }
 
-    /**
-     * S3 临时上传凭证有效时间为 1 小时，设置为 55 分钟的缓存时间
-     */
-    private static final Cache<String, UploadTokenResponse> UPLOAD_TOKEN_CACHE = CacheUtil.newTimedCache(55 * 60 * 1000);
+    Open115UploadUtils(Open115ApiClient api, Function<URI, S3ClientBuilder> clientBuilder) {
+        this.api = api;
+        this.clientBuilder = clientBuilder;
+    }
 
     /**
      * 上传文件到 115，自动适应秒传，非秒传场景.
@@ -67,24 +91,25 @@ public class Open115UploadUtils {
      * @param   targetDirId
      *          目标文件夹 ID，0 代表根目录
      *
-     * @param   accessTokenSupplier
-     *          115 OPEN API 的访问令牌提供者，通常是一个 lambda 表达式或方法引用，这里使用 supplier 是为了防止上传过程中访问令牌过期导致的错误。
-     *
      * @return  文件上传成功后返回的 pick_code，如果是秒传则返回对应的 pick_code。
      */
-    public static String uploadFile(File file, String fileName, String targetDirId, Supplier<String> accessTokenSupplier) throws Exception {
-        InitUploadResponse initResponse = initUploadWithAuthHandling(file, fileName, targetDirId, accessTokenSupplier);
+    public String uploadFile(File file, String fileName, String targetDirId) throws Exception {
+        InitUploadResponse initResponse = initUploadWithAuthHandling(file, fileName, targetDirId);
         InitUploadResponse.Data initData = initResponse.getData();
 
         if (initData.status == FAST_UPLOAD_STATUS) {
-            log.info("文件 {} 秒传成功，pick_code: {}", fileName, initData.pickCode);
+            log.info("文件 {} 秒传成功", fileName);
             return initData.pickCode;
         }
 
         if (initData.status == NORMAL_UPLOAD_STATUS) {
-            log.info("文件 {} 需要正常上传，pick_code: {}", fileName, initData.pickCode);
-            UploadTokenResponse tokenResponse = getUploadToken(accessTokenSupplier);
-            uploadToObjectStorage(file, initData, tokenResponse.getData());
+            if (initData.bucket == null || initData.bucket.isBlank() || initData.object == null
+                    || initData.object.isEmpty() || "/".equals(initData.object)) {
+                throw new SystemException("115 普通上传初始化响应缺少有效的 bucket 或 object");
+            }
+            log.info("文件 {} 需要正常上传", fileName);
+            UploadSession session = uploadSession(api.currentAccessToken());
+            uploadToObjectStorage(file, initData, session);
             log.info("文件 {} 上传到对象存储成功...", fileName);
             return initData.pickCode;
         }
@@ -95,14 +120,14 @@ public class Open115UploadUtils {
     /**
      * 调用初始化接口，并内置了二次验证的处理逻辑。
      */
-    private static InitUploadResponse initUploadWithAuthHandling(File file, String fileName, String targetDirId, Supplier<String> accessToken) throws Exception {
+    private InitUploadResponse initUploadWithAuthHandling(File file, String fileName, String targetDirId) throws Exception {
         String fileSha1 = calculateSha1(file, 0, file.length());
         String target = "U_1_" + targetDirId;
 
         String signKey = null;
         String signVal = null;
 
-        while (true) {
+        for (int round = 0; ; round++) {
             Map<String, Object> formMap = new HashMap<>();
             formMap.put("file_name", fileName);
             formMap.put("file_size", file.length());
@@ -114,21 +139,14 @@ public class Open115UploadUtils {
                 formMap.put("sign_val", signVal);
             }
 
-            // https://www.yuque.com/115yun/open/ul4mrauo5i2uza0q
-            HttpResponse response = HttpRequest.post(BASE_URL + INIT_UPLOAD_PATH)
-                    .bearerAuth(accessToken.get())
-                    .form(formMap)
-                    .execute();
-
-            String responseBody = response.body();
-            InitUploadResponse initResponse = JSON.parseObject(responseBody, InitUploadResponse.class);
-
-            if (!initResponse.state && initResponse.code != 0) {
-                throw new Exception("初始化上传接口返回错误: " + initResponse.message);
-            }
+            ObjectNode response = api.request(BASE_URL + INIT_UPLOAD_PATH, HttpMethod.POST, formMap, null);
+            InitUploadResponse initResponse = JsonUtil.convertValue(response, InitUploadResponse.class);
 
             InitUploadResponse.Data data = initResponse.getData();
             if (data.status == 7 && data.code == 701) {
+                if (round >= MAX_SIGN_CHALLENGE_ROUNDS) {
+                    throw new SystemException("115 上传二次验证连续 " + MAX_SIGN_CHALLENGE_ROUNDS + " 轮仍未通过，文件: " + fileName);
+                }
                 signKey = data.signKey;
 
                 String[] range = data.signCheck.split("-");
@@ -145,46 +163,142 @@ public class Open115UploadUtils {
     /**
      * 直传文件到 open115 提供的对象存储。
      */
-    private static void uploadToObjectStorage(File file, InitUploadResponse.Data initData, UploadTokenResponse.Data tokenData) throws Exception {
+    private void uploadToObjectStorage(File file, InitUploadResponse.Data initData, UploadSession session) throws Exception {
         CallbackInfo callbackInfo = initData.getCallback();
-        try (S3Client s3Client = S3Client.builder()
+        UploadTokenResponse.Data tokenData = session.credentials();
+        String taskEndpoint = initData.endpoint == null ? tokenData.endpoint : initData.endpoint;
+        if (taskEndpoint == null || taskEndpoint.isBlank()) {
+            throw new SystemException("115 上传响应缺少 endpoint");
+        }
+        URI endpoint = URI.create(taskEndpoint);
+        if (!"https".equalsIgnoreCase(endpoint.getScheme()) || endpoint.getHost() == null
+                || endpoint.getHost().contains(":") || endpoint.getHost().matches("[0-9.]+")
+                || endpoint.getUserInfo() != null || endpoint.getQuery() != null || endpoint.getFragment() != null
+                || !(endpoint.getPath().isEmpty() || "/".equals(endpoint.getPath()))) {
+            throw new SystemException("115 上传响应中的 endpoint 必须为完整 HTTPS 域名");
+        }
+        // OSS 区域域名由 SDK 加上桶子域名；115 上传域名及已含桶名的 OSS 域名直接使用。
+        boolean bucketBound = !OSS_SERVICE_HOST.matcher(endpoint.getHost()).matches();
+        S3ClientBuilder builder = clientBuilder.apply(endpoint);
+        if (bucketBound) {
+            S3EndpointProvider provider = S3EndpointProvider.defaultProvider();
+            builder.endpointProvider(params -> provider.resolveEndpoint(params.toBuilder().bucket(null).build()));
+        }
+        try (S3Client s3Client = builder
                 .region(Region.of("auto"))
-                .endpointOverride(new URI(tokenData.endpoint))
                 .credentialsProvider(StaticCredentialsProvider.create(AwsSessionCredentials.create(tokenData.accessKeyId, tokenData.accessKeySecret, tokenData.securityToken)))
+                .serviceConfiguration(S3Configuration.builder()
+                        .chunkedEncodingEnabled(false)
+                        .build())
                 .overrideConfiguration(c -> c.addExecutionInterceptor(new OssHeaderInterceptor()))
                 .build()) {
 
             Map<String, String> metadata = new HashMap<>();
             metadata.put("x-oss-callback", Base64.encode(callbackInfo.callback));
             metadata.put("x-oss-callback-var", Base64.encode(callbackInfo.callbackVar));
-            PutObjectRequest putObjectRequest = PutObjectRequest.builder()
+            PutObjectRequest.Builder putObjectRequest = PutObjectRequest.builder()
                     .bucket(initData.bucket)
                     .key(initData.object)
-                    .metadata(metadata)
-                    .build();
-
-            s3Client.putObject(putObjectRequest, RequestBody.fromFile(file));
+                    .metadata(metadata);
+            AccountBudget account = session.budget();
+            long rate = account == null ? 0 : account.rate;
+            if (rate > 0) {
+                putObjectRequest.overrideConfiguration(c -> c.putHeader("x-oss-traffic-limit", Long.toString(rate * 8)));
+            }
+            RequestBody body = account == null ? RequestBody.fromFile(file) : RequestBody.fromContentProvider(
+                    () -> account.open(file), file.length(), "application/octet-stream");
+            s3Client.putObject(putObjectRequest.build(), body);
         }
     }
 
-    /**
-     * 调用接口获取上传凭证，会使用缓存来避免频繁请求。
-     */
-    private static UploadTokenResponse getUploadToken(Supplier<String> accessToken) {
-        String accessTokenStr = accessToken.get();
-        return UPLOAD_TOKEN_CACHE.get(accessTokenStr, false, (Func0<UploadTokenResponse>) () -> {
-            // https://www.yuque.com/115yun/open/ul4mrauo5i2uza0q
-            HttpResponse response = HttpRequest.get(BASE_URL + GET_TOKEN_PATH)
-                    .bearerAuth(accessTokenStr)
-                    .execute();
-
-            String responseBody = response.body();
-            UploadTokenResponse tokenResponse = JSON.parseObject(responseBody, UploadTokenResponse.class);
-            if (!tokenResponse.state) {
-                throw new Exception("获取上传凭证接口返回错误: " + tokenResponse.message);
+    private synchronized UploadSession uploadSession(String accessToken) {
+        if (credentials != null && accessToken.equals(credentialToken) && Instant.now().plusSeconds(30).isBefore(
+                Instant.parse(credentials.expiration))) {
+            return new UploadSession(credentials, budget);
+        }
+        ObjectNode response = api.request(BASE_URL + GET_TOKEN_PATH, HttpMethod.GET, Map.of(), null);
+        UploadTokenResponse.Data next = JsonUtil.convertValue(response.get("data"), UploadTokenResponse.Data.class);
+        if (next == null || next.expiration == null) {
+            throw new SystemException("115 上传凭证缺少 Expiration");
+        }
+        if (!Instant.parse(next.expiration).isAfter(Instant.now())) {
+            throw new SystemException("115 上传凭证已到期");
+        }
+        AccountBudget nextBudget = null;
+        if (next.transferConfig != null || budget != null) {
+            long rate = next.transferConfig == null ? 0 : next.transferConfig.bytesPerSecond();
+            String account = api.request(BASE_URL + "/open/user/info", HttpMethod.GET, Map.of(), null)
+                    .path("data").path("user_id").asText("");
+            if (account.isBlank()) {
+                throw new SystemException("115 用户信息缺少 user_id，无法应用账号上传速率");
             }
-            return tokenResponse;
-        });
+            nextBudget = accountBudget(account, rate);
+        }
+        credentials = next;
+        credentialToken = accessToken;
+        budget = nextBudget;
+        return new UploadSession(next, nextBudget);
+    }
+
+    private record UploadSession(UploadTokenResponse.Data credentials, AccountBudget budget) {
+
+    }
+
+    private static synchronized AccountBudget accountBudget(String account, long rate) {
+        WeakReference<AccountBudget> ref = ACCOUNT_BUDGETS.get(account);
+        AccountBudget shared = ref == null ? null : ref.get();
+        if (shared == null) {
+            shared = new AccountBudget(account);
+            ACCOUNT_BUDGETS.put(shared.account, new WeakReference<>(shared));
+        }
+        if (rate > 0) {
+            shared.limiter.setRate(rate);
+        }
+        shared.rate = rate;
+        return shared;
+    }
+
+    private static class AccountBudget {
+
+        // 凭证或上传任务存续期间保留账号键，使并发任务持续使用同一个限流器。
+        private final String account;
+
+        private final RateLimiter limiter = RateLimiter.create(1);
+
+        private volatile long rate;
+
+        AccountBudget(String account) {
+            this.account = account;
+        }
+
+        InputStream open(File file) {
+            try {
+                return new FilterInputStream(Files.newInputStream(file.toPath())) {
+
+                    @Override
+                    public int read(byte[] buffer, int offset, int length) throws IOException {
+                        int n = super.read(buffer, offset, Math.min(length, 64 * 1024));
+                        if (n > 0 && rate > 0) {
+                            limiter.acquire(n);
+                        }
+                        return n;
+                    }
+
+                    @Override
+                    public int read() throws IOException {
+                        int b = super.read();
+                        if (b >= 0 && rate > 0) {
+                            limiter.acquire();
+                        }
+                        return b;
+                    }
+
+                };
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
     }
 
     /**
@@ -196,6 +310,12 @@ public class Open115UploadUtils {
      * @return  大写的 SHA-1 字符串
      */
     private static String calculateSha1(File file, long offset, long length) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-1");
+        } catch (NoSuchAlgorithmException e) {
+            throw new SystemException(e);
+        }
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
             raf.seek(offset);
             byte[] buffer = new byte[8192];
@@ -214,15 +334,20 @@ public class Open115UploadUtils {
         return sb.toString().toUpperCase();
     }
 
+    @RegisterReflectionForBinding
     public static class InitUploadResponse {
+
         public boolean state;
+
         public String message;
+
         public int code;
+
         public Object data;
 
         public InitUploadResponse.Data getData() {
-            if (data instanceof JSONObject jsonObject) {
-                return jsonObject.toJavaObject(InitUploadResponse.Data.class);
+            if (data != null) {
+                return JsonUtil.convertValue(data, InitUploadResponse.Data.class);
             }
             return null;
         }
@@ -233,44 +358,48 @@ public class Open115UploadUtils {
 
             public int code;
 
-            @JSONField(name = "pick_code")
+            @JsonProperty("pick_code")
             public String pickCode;
+
+            public String endpoint;
 
             public String bucket;
 
             public String object;
 
-            // Object 类型以兼容对象和数组两种情况
+            // status=1 时为对象(CallbackInfo)，其他状态为数组，故用 Object 接收并在 getCallback 中转换
             public Object callback;
 
-            @JSONField(name = "sign_key")
+            @JsonProperty("sign_key")
             public String signKey;
 
-            @JSONField(name = "sign_check")
+            @JsonProperty("sign_check")
             public String signCheck;
 
-            @JSONField(name = "file_id")
+            @JsonProperty("file_id")
             public String fileId;
 
             public CallbackInfo getCallback() {
-                if (callback instanceof JSONObject jsonObject) {
-                    return jsonObject.toJavaObject(CallbackInfo.class);
+                if (callback != null) {
+                    return JsonUtil.convertValue(callback, CallbackInfo.class);
                 }
                 return null;
             }
+
         }
+
     }
 
-    // 这个类只在 status=1 时被使用，此时API返回的是一个对象
     public static class CallbackInfo {
 
         public String callback;
 
-        @JSONField(name = "callback_var")
+        @JsonProperty("callback_var")
         public String callbackVar;
 
     }
 
+    @RegisterReflectionForBinding
     public static class UploadTokenResponse {
 
         public boolean state;
@@ -282,8 +411,8 @@ public class Open115UploadUtils {
         public Object data;
 
         public UploadTokenResponse.Data getData() {
-            if (data instanceof JSONObject jsonObject) {
-                return jsonObject.toJavaObject(UploadTokenResponse.Data.class);
+            if (data != null) {
+                return JsonUtil.convertValue(data, UploadTokenResponse.Data.class);
             }
             return null;
         }
@@ -292,62 +421,53 @@ public class Open115UploadUtils {
 
             public String endpoint;
 
-            @JSONField(name = "AccessKeyId")
+            @JsonProperty("AccessKeyId")
             public String accessKeyId;
 
-            @JSONField(name = "AccessKeySecret")
+            @JsonProperty("AccessKeySecret")
             public String accessKeySecret;
 
-            @JSONField(name = "SecurityToken")
+            @JsonProperty("SecurityToken")
             public String securityToken;
 
-            @JSONField(name = "Expiration")
+            @JsonProperty("transfer_config")
+            public TransferConfig transferConfig;
+
+            @JsonProperty("Expiration")
             public String expiration;
+
         }
+
     }
 
-    /**
-     * 自定义的 S3 执行拦截器，用于处理请求头的转换。去除 amazon s3 sdk 在请求头上自动添加的 `x-amz-meta-` 前缀。
-     */
+    public record TransferConfig(long rate, String unit) {
+
+        long bytesPerSecond() {
+            if (!"bytes_per_second".equals(unit) || rate != 0 && (rate < 102400 || rate > 104857600)) {
+                throw new SystemException("115 上传凭证的 transfer_config 无效");
+            }
+            return rate;
+        }
+
+    }
+
+    /** 在签名前设置 OSS 回调头。 */
     static class OssHeaderInterceptor implements ExecutionInterceptor {
 
         @Override
         public SdkHttpRequest modifyHttpRequest(Context.ModifyHttpRequest context, ExecutionAttributes executionAttributes) {
             SdkHttpRequest request = context.httpRequest();
-
-            // 检查是否存在 x-amz-meta-x-oss-callback 头
-            Optional<String> callbackHeader = request.firstMatchingHeader("x-amz-meta-x-oss-callback");
-            Optional<String> callbackVarHeader = request.firstMatchingHeader("x-amz-meta-x-oss-callback-var");
-
-            // 如果不存在任何一个相关的头，则不进行任何操作
-            if (callbackHeader.isEmpty() && callbackVarHeader.isEmpty()) {
-                return request;
+            SdkHttpRequest.Builder builder = request.toBuilder();
+            for (String header : List.of("x-oss-callback", "x-oss-callback-var")) {
+                String metadataHeader = "x-amz-meta-" + header;
+                request.firstMatchingHeader(metadataHeader).ifPresent(value -> {
+                    builder.putHeader(header, value);
+                    builder.removeHeader(metadataHeader);
+                });
             }
-
-            SdkHttpRequest.Builder newRequestBuilder = request.toBuilder();
-
-            // 存放需要移除的旧头
-            List<String> headersToRemove = new ArrayList<>();
-
-            // 处理 x-oss-callback
-            callbackHeader.ifPresent(value -> {
-                newRequestBuilder.putHeader("x-oss-callback", value);
-                headersToRemove.add("x-amz-meta-x-oss-callback");
-            });
-
-            // 处理 x-oss-callback-var
-            callbackVarHeader.ifPresent(value -> {
-                newRequestBuilder.putHeader("x-oss-callback-var", value);
-                headersToRemove.add("x-amz-meta-x-oss-callback-var");
-            });
-
-            // 移除旧的 x-amz-meta-* 头
-            for (String header : headersToRemove) {
-                newRequestBuilder.removeHeader(header);
-            }
-
-            return newRequestBuilder.build();
+            return builder.build();
         }
+
     }
 
 }

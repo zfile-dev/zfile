@@ -25,6 +25,15 @@ public class User implements Serializable {
     @TableField(value = "`nickname`")
     private String nickname;
 
+    @TableField(value = "`email`")
+    private String email;
+
+    @TableField(value = "email_verified")
+    private Boolean emailVerified;
+
+    @TableField(value = "pending_email")
+    private String pendingEmail;
+
     @TableField(value = "`password`")
     @JsonIgnore
     private String password;
@@ -44,5 +53,25 @@ public class User implements Serializable {
 
     @TableField(value = "default_permissions", typeHandler = CollectionStrTypeHandler.class)
     private Set<String> defaultPermissions;
+
+    @Schema(title = "密码最后修改时间")
+    @TableField(value = "password_update_time")
+    private Date passwordUpdateTime;
+
+    @Schema(title = "历史密码(JSON)")
+    @TableField(value = "password_history")
+    @JsonIgnore
+    private String passwordHistory;
+
+    /**
+     * 判断用户是否存在且已启用；enable 为 null 按禁用处理。
+     *
+     * @param   user
+     *          用户，可为 null
+     * @return  用户不为 null 且 enable 为 true 时返回 true
+     */
+    public static boolean isEnabled(User user) {
+        return user != null && Boolean.TRUE.equals(user.getEnable());
+    }
 
 }
