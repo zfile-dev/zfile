@@ -1,5 +1,7 @@
 package im.zhaojun.zfile.module.user.controller;
 
+import cn.dev33.satoken.annotation.SaCheckLogin;
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.github.xiaoymin.knife4j.annotations.ApiOperationSupport;
 import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
@@ -10,7 +12,14 @@ import im.zhaojun.zfile.module.user.model.request.CopyUserRequest;
 import im.zhaojun.zfile.module.user.model.request.QueryUserRequest;
 import im.zhaojun.zfile.module.user.model.request.SaveUserRequest;
 import im.zhaojun.zfile.module.user.model.response.UserDetailResponse;
+import im.zhaojun.zfile.module.user.model.response.UserOptionResponse;
+import im.zhaojun.zfile.module.user.model.result.PasskeyInfoResult;
+import im.zhaojun.zfile.module.user.model.result.TwoFAStatusResult;
+import im.zhaojun.zfile.module.user.service.User2FAService;
+import im.zhaojun.zfile.module.user.service.UserPasskeyService;
+import im.zhaojun.zfile.module.user.service.UserCommandService;
 import im.zhaojun.zfile.module.user.service.UserService;
+import im.zhaojun.zfile.module.user.service.login.PasswordTransferCryptoService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
@@ -28,19 +37,39 @@ import java.util.List;
 @Tag(name = "用户管理")
 @ApiSort(6)
 @RestController
-@RequestMapping("/admin")
+@SaCheckLogin
+@SaCheckRole("admin")
+@RequestMapping("/api/admin")
 public class UserManagerController {
 
     @Resource
     private UserService userService;
 
+    @Resource
+    private UserCommandService userCommandService;
+
+    @Resource
+    private User2FAService user2FAService;
+
+    @Resource
+    private UserPasskeyService userPasskeyService;
+
+    @Resource
+    private PasswordTransferCryptoService passwordTransferCryptoService;
+
     @ApiOperationSupport(order = 1)
     @GetMapping("/user/list")
     @Operation(summary = "用户列表")
     @ResponseBody
-    public AjaxJson<Collection<UserDetailResponse>> list(QueryUserRequest queryObj) {
+    public AjaxJson<Collection<UserDetailResponse>> list(@ModelAttribute QueryUserRequest queryObj) {
         List<UserDetailResponse> userList = userService.listUserDetail(queryObj);
         return AjaxJson.getSuccessData(userList);
+    }
+
+    @GetMapping("/user/options")
+    @Operation(summary = "用户筛选候选")
+    public AjaxJson<List<UserOptionResponse>> options() {
+        return AjaxJson.getSuccessData(userService.listUserOptions());
     }
 
     @ApiOperationSupport(order = 2)
@@ -49,6 +78,7 @@ public class UserManagerController {
     @ResponseBody
     @DemoDisable
     public AjaxJson<User> saveOrUpdate(@RequestBody SaveUserRequest saveUserRequest) {
+        saveUserRequest.setPassword(passwordTransferCryptoService.decryptIfEncrypted(saveUserRequest.getPassword()));
         return AjaxJson.getSuccessData(userService.saveOrUpdate(saveUserRequest));
     }
 
@@ -58,7 +88,7 @@ public class UserManagerController {
     @ResponseBody
     @DemoDisable
     public AjaxJson<Integer> delete(@PathVariable("id") Integer id) {
-        userService.deleteById(id);
+        userCommandService.deleteById(id);
         return AjaxJson.getSuccessData(id);
     }
 
@@ -68,7 +98,7 @@ public class UserManagerController {
     @ResponseBody
     @DemoDisable
     public AjaxJson<Integer> enable(@PathVariable Integer id) {
-        userService.updateUserEnable(id, true);
+        userCommandService.updateUserEnable(id, true);
         return AjaxJson.getSuccessData(id);
     }
 
@@ -78,7 +108,7 @@ public class UserManagerController {
     @ResponseBody
     @DemoDisable
     public AjaxJson<Integer> disable(@PathVariable Integer id) {
-        userService.updateUserEnable(id, false);
+        userCommandService.updateUserEnable(id, false);
         return AjaxJson.getSuccessData(id);
     }
 
@@ -95,10 +125,10 @@ public class UserManagerController {
     @GetMapping("/user/checkDuplicate")
     @Operation(summary = "检查用户名是否重复")
     @ResponseBody
-    public AjaxJson<Boolean> checkDuplicate(CheckUserDuplicateRequest checkUserDuplicateRequest) {
+    public AjaxJson<Boolean> checkDuplicate(@ModelAttribute CheckUserDuplicateRequest checkUserDuplicateRequest) {
         Integer id = checkUserDuplicateRequest.getId();
         String username = checkUserDuplicateRequest.getUsername();
-        return AjaxJson.getSuccessData(userService.checkDuplicateUsername(id, username));
+        return AjaxJson.getSuccessData(userCommandService.checkDuplicateUsername(id, username));
     }
 
     @ApiOperationSupport(order = 9)
@@ -106,8 +136,46 @@ public class UserManagerController {
     @PostMapping("/user/copy")
     @DemoDisable
     public AjaxJson<Integer> copyStorage(@RequestBody @Valid CopyUserRequest copyUserRequest) {
+        copyUserRequest.setToPassword(passwordTransferCryptoService.decryptIfEncrypted(copyUserRequest.getToPassword()));
         Integer id = userService.copy(copyUserRequest);
         return AjaxJson.getSuccessData(id);
+    }
+
+    @ApiOperationSupport(order = 10)
+    @GetMapping("/user/{userId}/2fa/status")
+    @Operation(summary = "获取用户 2FA 状态")
+    @ResponseBody
+    public AjaxJson<TwoFAStatusResult> getUser2FAStatus(@PathVariable("userId") Integer userId) {
+        return AjaxJson.getSuccessData(user2FAService.getStatus(userId));
+    }
+
+    @ApiOperationSupport(order = 11)
+    @DeleteMapping("/user/{userId}/2fa")
+    @Operation(summary = "删除用户 2FA 配置")
+    @ResponseBody
+    @DemoDisable
+    public AjaxJson<Void> deleteUser2FA(@PathVariable("userId") Integer userId) {
+        user2FAService.disable(userId);
+        return AjaxJson.getSuccess();
+    }
+
+    @ApiOperationSupport(order = 12)
+    @GetMapping("/user/{userId}/passkey/list")
+    @Operation(summary = "获取用户 Passkey 列表")
+    @ResponseBody
+    public AjaxJson<List<PasskeyInfoResult>> getUserPasskeyList(@PathVariable("userId") Integer userId) {
+        return AjaxJson.getSuccessData(userPasskeyService.listPasskeys(userId));
+    }
+
+    @ApiOperationSupport(order = 13)
+    @DeleteMapping("/user/{userId}/passkey/{credentialId}")
+    @Operation(summary = "删除用户 Passkey")
+    @ResponseBody
+    @DemoDisable
+    public AjaxJson<Void> deleteUserPasskey(@PathVariable("userId") Integer userId,
+                                            @PathVariable("credentialId") String credentialId) {
+        userPasskeyService.deletePasskey(userId, credentialId);
+        return AjaxJson.getSuccess();
     }
 
 }

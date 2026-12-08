@@ -7,13 +7,13 @@ package im.zhaojun.zfile.module.config.constant;
  */
 public class SystemConfigConstant {
 
-    public static final String USERNAME = "username";
-
-    public static final String PASSWORD = "password";
-
-    public static final String LOGIN_VERIFY_MODE = "loginVerifyMode";
-
-    // 这里名称和值不一样是历史遗留问题，最开始设计时弄混了名称，实际使用的是 aes
+    /**
+     * AES 密钥的持久化配置键，修改后已保存的 AES 密钥将无法读取。
+     */
     public static final String AES_HEX_KEY = "rsaHexKey";
+
+    public static final String LOGIN_PASSWORD_RSA_PUBLIC_KEY = "loginPasswordRsaPublicKey";
+
+    public static final String LOGIN_PASSWORD_RSA_PRIVATE_KEY = "loginPasswordRsaPrivateKey";
 
 }

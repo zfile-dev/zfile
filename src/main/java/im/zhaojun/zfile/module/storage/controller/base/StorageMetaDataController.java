@@ -1,5 +1,7 @@
 package im.zhaojun.zfile.module.storage.controller.base;
 
+import cn.dev33.satoken.annotation.SaCheckLogin;
+import cn.dev33.satoken.annotation.SaCheckRole;
 import com.github.xiaoymin.knife4j.annotations.ApiOperationSupport;
 import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.module.storage.context.StorageSourceContext;
@@ -22,7 +24,9 @@ import java.util.List;
 @Tag(name = "存储源模块-元数据")
 @ApiSort(4)
 @RestController
-@RequestMapping("/admin")
+@SaCheckLogin
+@SaCheckRole("admin")
+@RequestMapping("/api/admin")
 public class StorageMetaDataController {
 
     @GetMapping("/support-storage")

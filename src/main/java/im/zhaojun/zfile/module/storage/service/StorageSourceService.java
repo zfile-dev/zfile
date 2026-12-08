@@ -1,24 +1,26 @@
 package im.zhaojun.zfile.module.storage.service;
 
-import cn.hutool.core.convert.Convert;
 import cn.hutool.core.util.ObjUtil;
-import cn.hutool.core.util.ReflectUtil;
-import im.zhaojun.zfile.core.cache.ZFileCacheManager;
+import im.zhaojun.zfile.module.storage.cache.ZFileCacheManager;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.biz.InvalidStorageSourceBizException;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.StrPool;
 import im.zhaojun.zfile.core.util.StringUtils;
-import im.zhaojun.zfile.core.util.ZFileAuthUtil;
+import im.zhaojun.zfile.module.user.util.ZFileAuthUtil;
+import im.zhaojun.zfile.module.config.service.SystemConfigService;
+import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.password.model.dto.VerifyResultDTO;
 import im.zhaojun.zfile.module.password.service.PasswordConfigService;
-import im.zhaojun.zfile.module.readme.model.entity.ReadmeConfig;
+import im.zhaojun.zfile.module.readme.model.ResolvedReadme;
 import im.zhaojun.zfile.module.readme.service.ReadmeConfigService;
+import im.zhaojun.zfile.module.storage.constant.ReservedStorageKeywords;
 import im.zhaojun.zfile.module.storage.context.StorageSourceContext;
 import im.zhaojun.zfile.module.storage.convert.StorageSourceConvert;
 import im.zhaojun.zfile.module.storage.event.StorageSourceCopyEvent;
-import im.zhaojun.zfile.module.storage.event.StorageSourceDeleteEvent;
 import im.zhaojun.zfile.module.storage.mapper.StorageSourceMapper;
+import im.zhaojun.zfile.module.storage.model.bo.InitializationInfoBO;
+import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
 import im.zhaojun.zfile.module.storage.model.dto.StorageSourceAllParamDTO;
 import im.zhaojun.zfile.module.storage.model.dto.StorageSourceDTO;
 import im.zhaojun.zfile.module.storage.model.dto.StorageSourceInitDTO;
@@ -31,22 +33,17 @@ import im.zhaojun.zfile.module.storage.model.request.admin.CopyStorageSourceRequ
 import im.zhaojun.zfile.module.storage.model.request.admin.UpdateStorageSortRequest;
 import im.zhaojun.zfile.module.storage.model.request.base.FileListConfigRequest;
 import im.zhaojun.zfile.module.storage.model.request.base.SaveStorageSourceRequest;
+import im.zhaojun.zfile.module.storage.model.result.SaveStorageSourceResult;
 import im.zhaojun.zfile.module.storage.model.result.StorageSourceConfigResult;
-import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
 import im.zhaojun.zfile.module.user.model.entity.UserStorageSource;
 import im.zhaojun.zfile.module.user.service.UserStorageSourceService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.BeanUtils;
-import org.springframework.cache.annotation.CacheConfig;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
-import org.springframework.cache.annotation.Caching;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.*;
 
 /**
@@ -56,11 +53,19 @@ import java.util.*;
  */
 @Slf4j
 @Service
-@CacheConfig(cacheNames = "storageSource")
 public class StorageSourceService {
 
     @Resource
     private StorageSourceMapper storageSourceMapper;
+
+    @Resource
+    private StorageSourceQueryService storageSourceQueryService;
+
+    @Resource
+    private StorageSourcePersistenceService storageSourcePersistenceService;
+
+    @Resource
+    private StorageSourceTransactionService storageSourceTransactionService;
 
     @Resource
     private StorageSourceConvert storageSourceConvert;
@@ -78,24 +83,29 @@ public class StorageSourceService {
     private ReadmeConfigService readmeConfigService;
 
     @Resource
-    private ApplicationEventPublisher applicationEventPublisher;
-
-    @Resource
     private ZFileCacheManager zfileCacheManager;
 
+    @Resource
+    private StorageSourceAuditRecorder storageSourceAuditRecorder;
 
-    /**
-     * 获取所有存储源列表
-     *
-     * @return 存储源列表
-     */
+    @Resource
+    private SystemConfigService systemConfigService;
+
+    @Resource
+    private StorageSourceLicensePolicy storageSourceLicensePolicy;
+
+
     public List<StorageSource> findAllOrderByOrderNum() {
         return storageSourceMapper.findAllOrderByOrderNum();
     }
 
 
+
     /**
-     * 获取当前登录用户可访问的存储源列表
+     * 获取指定用户可访问的存储源列表
+     *
+     * @param   userId
+     *          用户 ID，为 null 时返回空列表
      *
      * @return 存储源列表
      */
@@ -103,22 +113,13 @@ public class StorageSourceService {
         if (userId == null) {
             return Collections.emptyList();
         }
-        return zfileCacheManager.findAllEnableOrderByOrderNum(userId,
-                userEnableStorageSourceId -> storageSourceMapper.findUserEnableList(userEnableStorageSourceId)
-        );
+        return zfileCacheManager.findAllEnableOrderByOrderNum(userId, userEnableStorageSourceId -> {
+            return storageSourceMapper.findUserEnableList(userEnableStorageSourceId);
+        });
     }
 
-    /**
-     * 获取指定存储源设置
-     *
-     * @param   id
-     *          存储源 ID
-     *
-     * @return  存储源设置
-     */
-    @Cacheable(key = "#id", unless = "#result == null", condition = "#id != null")
     public StorageSource findById(Integer id) {
-        return storageSourceMapper.selectById(id);
+        return storageSourceQueryService.findById(id);
     }
 
 
@@ -128,24 +129,11 @@ public class StorageSourceService {
      * @param   storageKey
      *          存储源 key
      *
-     * @throws InvalidStorageSourceBizException   存储源不存在时, 抛出异常.
-     *
-     * @return  存储源信息
+     * @return  存储源信息，不存在时返回 null
      */
-    @Cacheable(key = "#storageKey", unless = "#result == null", condition = "#storageKey != null")
     public StorageSource findByStorageKey(String storageKey) {
-        return storageSourceMapper.findByStorageKey(storageKey);
+        return storageSourceQueryService.findByStorageKey(storageKey);
     }
-
-
-    /**
-     * 根据存储源 key 清除 key 的缓存
-     *
-     * @param   storageKey
-     *          存储源 key
-     */
-    @CacheEvict(key = "#storageKey")
-    public void clearCacheByStorageKey(String storageKey) {}
 
 
     /**
@@ -154,10 +142,10 @@ public class StorageSourceService {
      * @param   storageKey
      *          存储源 key
      *
-     * @return  存储源信息
+     * @return  存储源 id，不存在时返回 null
      */
     public Integer findIdByKey(String storageKey) {
-        return Optional.ofNullable(((StorageSourceService) AopContext.currentProxy()).findByStorageKey(storageKey)).map(StorageSource::getId).orElse(null);
+        return Optional.ofNullable(findByStorageKey(storageKey)).map(StorageSource::getId).orElse(null);
     }
 
 
@@ -170,20 +158,7 @@ public class StorageSourceService {
      * @return  存储源 key
      */
     public String findStorageKeyById(Integer id){
-        return Optional.ofNullable(((StorageSourceService)AopContext.currentProxy()).findById(id)).map(StorageSource::getKey).orElse(null);
-    }
-
-
-    /**
-     * 根据 id 获取指定存储源的类型.
-     *
-     * @param   id
-     *          存储源 ID
-     *
-     * @return  存储源对应的类型.
-     */
-    public StorageTypeEnum findStorageTypeById(Integer id) {
-        return Optional.ofNullable(((StorageSourceService)AopContext.currentProxy()).findById(id)).map(StorageSource::getType).orElse(null);
+        return Optional.ofNullable(findById(id)).map(StorageSource::getKey).orElse(null);
     }
 
 
@@ -195,25 +170,13 @@ public class StorageSourceService {
      *
      * @return  存储源 DTO
      */
-    @Cacheable(key = "'dto-' + #id", unless = "#result == null", condition = "#id != null")
     public StorageSourceDTO findDTOById(Integer id) {
-        // 将参数列表通过反射写入到 StorageSourceAllParam 中.
-        StorageSourceAllParamDTO storageSourceAllParam = new StorageSourceAllParamDTO();
-        for (StorageSourceConfig storageSourceConfig : storageSourceConfigService.selectStorageConfigByStorageId(id)) {
-            if (ReflectUtil.hasField(StorageSourceAllParamDTO.class, storageSourceConfig.getName())) {
-                ReflectUtil.setFieldValue(storageSourceAllParam, storageSourceConfig.getName(), storageSourceConfig.getValue());
-            } else {
-                log.warn("数据库中存储源 {} 参数 {} 不存在于存储源参数 DTO 中, 请检查参数名是否正确.", id, storageSourceConfig.getName());
-            }
-        }
-        // 获取数据库对象，转为 dto 对象返回
-        StorageSource storageSource = findById(id);
-        return storageSourceConvert.entityToDTO(storageSource, storageSourceAllParam);
+        return storageSourceQueryService.findDTOById(id);
     }
 
 
     /**
-     * 判断存储源 key 是否已存在 (不读取缓存)
+     * 判断存储源 key 是否已存在。已存在的结果可能来自缓存；查不到时不缓存，每次都查询数据库
      *
      * @param   storageKey
      *          存储源 key
@@ -221,7 +184,7 @@ public class StorageSourceService {
      * @return  是否已存在
      */
     public boolean existByStorageKey(String storageKey) {
-        return ((StorageSourceService)AopContext.currentProxy()).findByStorageKey(storageKey) != null;
+        return findByStorageKey(storageKey) != null;
     }
 
 
@@ -231,28 +194,21 @@ public class StorageSourceService {
      * @param   id
      *          存储源 ID
      */
-    @Transactional(rollbackFor = Exception.class)
-    @Caching(evict = {
-            @CacheEvict(key = "#id"),
-            @CacheEvict(key = "'dto-' + #id"),
-            @CacheEvict(key = "#result.key", condition = "#result != null")
-    })
     public StorageSource deleteById(Integer id) {
         log.info("删除 id 为 {} 的存储源", id);
-        StorageSource storageSource = ((StorageSourceService)AopContext.currentProxy()).findById(id);
+        StorageSource storageSource = findById(id);
 
         if (storageSource == null) {
             throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
         }
 
-        StorageSourceDeleteEvent storageSourceDeleteEvent = new StorageSourceDeleteEvent(storageSource);
-        applicationEventPublisher.publishEvent(storageSourceDeleteEvent);
+        // 事务内：原子级联删除（主行 + 各子表监听器同事务，全部成功或全部回滚）
+        storageSourceTransactionService.deleteStorageSourceCascade(storageSource);
 
-        int deleteEntitySize = storageSourceMapper.deleteById(id);
-
+        // 事务外：销毁运行时上下文（DB 已提交，网络 / 上下文 teardown 不持有写锁）
         StorageSourceContext.destroy(storageSource);
-        log.info("删除存储源 {} 成功, 影响行数: {}", id, deleteEntitySize);
-        zfileCacheManager.clearUserEnableStorageSourceCache();
+        log.info("删除存储源 {} 成功", id);
+        storageSourceAuditRecorder.recordDelete(id, storageSource);
         return storageSource;
     }
 
@@ -263,210 +219,393 @@ public class StorageSourceService {
      * @param   updateStorageSortRequestList
      *          更新排序的存储源 id 及排序值列表
      */
-    @Transactional(rollbackFor = Exception.class)
-    @CacheEvict(allEntries = true)
     public void updateStorageSort(List<UpdateStorageSortRequest> updateStorageSortRequestList) {
-        for (int i = 0; i < updateStorageSortRequestList.size(); i++) {
-            UpdateStorageSortRequest item = updateStorageSortRequestList.get(i);
-            if (!Objects.equals(i, item.getOrderNum())) {
-                log.info("变更存储源 {} 顺序号为 {}", item.getId(), i);
-                storageSourceMapper.updateSetOrderNumById(i, item.getId());
-            }
-        }
-    }
-
-
-    @Caching(evict = {
-            @CacheEvict(key = "#entity.id"),
-            @CacheEvict(key = "#entity.key"),
-            @CacheEvict(key = "'dto-' + #entity.id")
-    })
-    public void updateById(StorageSource entity) {
-        storageSourceMapper.updateById(entity);
-        zfileCacheManager.clearUserEnableStorageSourceCache();
+        storageSourceTransactionService.updateStorageSort(updateStorageSortRequestList);
     }
 
 
     /**
-     * 保存存储源基本信息及其对应的参数设置
+     * 启用存储源，落库后记录审计日志并初始化运行时上下文。
+     *
+     * @param   storageId
+     *          存储源 ID
+     */
+    public void enable(Integer storageId) {
+        StorageSource storageSource = requireStorageSource(storageId);
+        Boolean oldEnable = storageSource.getEnable();
+        storageSource.setEnable(true);
+        storageSourcePersistenceService.updateById(storageSource);
+        storageSourceAuditRecorder.recordEnable(storageId, storageSource, oldEnable);
+        initStorageContext(storageId);
+    }
+
+    /**
+     * 停用存储源，落库后记录审计日志并销毁运行时上下文。
+     *
+     * @param   storageId
+     *          存储源 ID
+     */
+    public void disable(Integer storageId) {
+        StorageSource storageSource = requireStorageSource(storageId);
+        Boolean oldEnable = storageSource.getEnable();
+        storageSource.setEnable(false);
+        storageSourcePersistenceService.updateById(storageSource);
+        storageSourceAuditRecorder.recordDisable(storageId, storageSource, oldEnable);
+        StorageSourceContext.destroy(storageSource);
+    }
+
+    /**
+     * 修改读取 readme.md 的开关，落库后记录审计日志。
+     *
+     * @param   storageId
+     *          存储源 ID
+     *
+     * @param   status
+     *          是否启用读取 readme.md
+     */
+    public void changeCompatibilityReadme(Integer storageId, Boolean status) {
+        StorageSource storageSource = requireStorageSource(storageId);
+        Boolean oldStatus = storageSource.getCompatibilityReadme();
+        storageSource.setCompatibilityReadme(status);
+        storageSourcePersistenceService.updateById(storageSource);
+        storageSourceAuditRecorder.recordCompatibilityReadme(storageId, storageSource, oldStatus, status);
+    }
+
+    private StorageSource requireStorageSource(Integer storageId) {
+        StorageSource storageSource = findById(storageId);
+        if (storageSource == null) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
+        }
+        return storageSource;
+    }
+
+
+    private void validateReauthorizedTokens(SaveStorageSourceRequest request) {
+        if (!request.isReauthorized()) return;
+        if (!request.getType().isOAuthToken()) return;
+        StorageSourceAllParamDTO param = request.getStorageSourceAllParam();
+        if (param == null || StringUtils.isBlank(param.getAccessToken()) || StringUtils.isBlank(param.getRefreshToken())
+                || param.getAccessToken().matches("[*•\\s]+") || param.getRefreshToken().matches("[*•\\s]+")) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "重新授权时请提供完整的访问令牌和刷新令牌");
+        }
+    }
+
+    /**
+     * 保存存储源，事务代码放到 saveStorageSourceData 中，只处理必要数据库操作，避免存储源初始化（含网络 I/O）产生大事务。
      *
      * @param   saveStorageSourceRequest
      *          存储源 DTO 对象
      */
-    @Transactional(rollbackFor = Exception.class)
-    public Integer saveStorageSource(SaveStorageSourceRequest saveStorageSourceRequest) {
+    public SaveStorageSourceResult saveStorageSource(SaveStorageSourceRequest saveStorageSourceRequest) {
         boolean isSave = ObjUtil.isEmpty(saveStorageSourceRequest.getId());
+        boolean isEdit = !isSave;
+
+        // 根路径空间由存储源页面、固定功能路由和直链共享，别名必须在落库前排除冲突。
+        validateStorageKey(saveStorageSourceRequest.getKey());
+        validateLocalFilePath(saveStorageSourceRequest);
+        validateReauthorizedTokens(saveStorageSourceRequest);
+        if (isSave) {
+            storageSourceLicensePolicy.checkCanCreateStorageSource();
+        }
 
         log.info("尝试保存存储源, id: {}, name: {}, key: {}, type: {}",
                 saveStorageSourceRequest.getId(), saveStorageSourceRequest.getName(),
                 saveStorageSourceRequest.getKey(), saveStorageSourceRequest.getType().getDescription());
 
-        // 转换为存储源 entity 对象
         StorageSource storageSource = storageSourceConvert.saveRequestToEntity(saveStorageSourceRequest);
-        storageSource.setSearchMode(SearchModeEnum.SEARCH_ALL_MODE);
 
-        // 如果是更新，则销毁之前的存储源上下文
-        if (!isSave) {
-            StorageSource dbStorageSource = ((StorageSourceService) AopContext.currentProxy()).findById(saveStorageSourceRequest.getId());
-            if (dbStorageSource != null) {
-                StorageSourceContext.destroy(dbStorageSource);
+        // 事务前：记录旧存储源信息（用于事务后 destroy）
+        StorageSource oldStorageSource = null;
+        List<StorageSourceConfig> oldConfigList = Collections.emptyList();
+        if (isEdit) {
+            oldStorageSource = findById(saveStorageSourceRequest.getId());
+            oldConfigList = storageSourceConfigService.selectStorageConfigByStorageId(saveStorageSourceRequest.getId());
+        }
+
+        if (storageSource.getSearchMode() == null) {
+            storageSource.setSearchMode(oldStorageSource == null ? SearchModeEnum.SEARCH_ALL_MODE : oldStorageSource.getSearchMode());
+        }
+
+        if (isEdit && !saveStorageSourceRequest.isReauthorized()) {
+            preserveOAuthTokenFromDb(saveStorageSourceRequest, oldConfigList);
+        }
+
+        // 事务内只做 DB 操作
+        Integer storageId = storageSourceTransactionService
+                .saveStorageSourceData(storageSource, saveStorageSourceRequest, isSave);
+
+        // 事务已提交后销毁旧上下文
+        if (oldStorageSource != null) {
+            StorageSourceContext.destroy(oldStorageSource);
+        }
+
+        // 事务外初始化，网络 I/O 不占用写锁
+        StorageSource dbResult = findById(storageId);
+        InitializationInfoBO initializationInfo = null;
+        List<StorageSourceConfig> newConfigList = null;
+        if (Boolean.TRUE.equals(dbResult.getEnable())) {
+            newConfigList = storageSourceConfigService.selectStorageConfigByStorageId(storageId);
+            StorageSourceInitDTO storageSourceInitDTO = StorageSourceInitDTO.convert(dbResult, newConfigList);
+            try {
+                StorageSourceContext.init(storageSourceInitDTO);
+                log.info("根据参数初始化存储源成功, id: {}, name: {}", storageId, dbResult.getName());
+                initializationInfo = InitializationInfoBO.success();
+                InitializationInfoBO.putInitializationInfo(storageId, initializationInfo);
+            } catch (Exception e) {
+                log.error("存储源初始化失败, id: {}", storageId, e);
+                String errorMsg = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
+                initializationInfo = InitializationInfoBO.fail(errorMsg);
+                InitializationInfoBO.putInitializationInfo(storageId, initializationInfo);
             }
+        } else {
+            log.info("存储源未启用，跳过初始化, id: {}, name: {}", storageId, dbResult.getName());
         }
 
-        // 保存或更新存储源
-        StorageSource dbSaveResult = ((StorageSourceService)AopContext.currentProxy()).saveOrUpdate(storageSource);
-
-        log.info("保存存储源成功, id: {}, name: {}, key: {}, type: {}",
-                dbSaveResult.getId(), dbSaveResult.getName(),
-                dbSaveResult.getKey(), dbSaveResult.getType().getDescription());
-
-        // 存储源 ID
-        Integer storageId = dbSaveResult.getId();
-
-        // 保存存储源参数
-        List<StorageSourceConfig> storageSourceConfigList =
-                storageSourceConfigService.storageSourceAllParamToConfigList(storageId,
-                                                                    dbSaveResult.getType(),
-                                                                    saveStorageSourceRequest.getStorageSourceAllParam());
-        storageSourceConfigService.saveBatch(storageId, storageSourceConfigList);
-        log.info("保存存储源参数成功，尝试根据参数初始化存储源, id: {}, name: {}, config size: {}",
-                dbSaveResult.getId(), dbSaveResult.getName(), storageSourceConfigList.size());
-
-        // 初始化并检查是否可用
-        StorageSourceInitDTO storageSourceInitDTO = StorageSourceInitDTO.convert(dbSaveResult, storageSourceConfigList);
-        StorageSourceContext.init(storageSourceInitDTO);
-        log.info("根据参数初始化存储源成功, id: {}, name: {}, config size: {}",
-                dbSaveResult.getId(), dbSaveResult.getName(), storageSourceConfigList.size());
-
-
-        // 如果是新增存储源，根据用户设置为用户添加默认权限
-        if (isSave) {
-            userStorageSourceService.addDefaultPermissionsForAllUsersInStorageSource(storageId);
+        if (newConfigList == null) {
+            newConfigList = storageSourceConfigService.selectStorageConfigByStorageId(storageId);
         }
-
-        return storageId;
+        storageSourceAuditRecorder.recordSave(isSave, storageId, oldStorageSource, dbResult,
+                oldConfigList, newConfigList, initializationInfo);
+        return new SaveStorageSourceResult(storageId, initializationInfo);
     }
 
 
     /**
-     * 保存或修改存储源设置，如果没有 id 则新增，有则更新，且会检测是否填写 key，如果没写，则自动将 id 设置为 key 并保存。
+     * 编辑存储源且未重新授权时，用数据库中的 OAuth token 覆盖请求中的 token，
+     * 避免表单长时间未刷新时把已过期的 token 写回数据库。
+     * 回显给管理端的 token 为 MASKED_TOKEN_PLACEHOLDER 占位符，经此方法覆盖后不会写入数据库。
+     *
+     * @param   request
+     *          保存存储源请求，其 storageSourceAllParam 的 token 三字段将被回填为库中现值
+     *
+     * @param   oldConfigList
+     *          数据库中该存储源已有的参数配置
+     */
+    private void preserveOAuthTokenFromDb(SaveStorageSourceRequest request, List<StorageSourceConfig> oldConfigList) {
+        StorageSourceAllParamDTO allParam = request.getStorageSourceAllParam();
+        if (allParam == null || oldConfigList.isEmpty()) {
+            return;
+        }
+        allParam.applySavedTokens(oldConfigList);
+    }
+
+
+    /**
+     * 校验存储源别名是合法单路径段，且不与系统保留路径或当前直链前缀冲突。
+     *
+     * @param   key
+     *          存储源别名
+     */
+    private void validateStorageKey(String key) {
+        // 空别名由持久化层在首次插入后使用存储源 ID 自动生成。
+        if (StringUtils.isEmpty(key)) {
+            return;
+        }
+        if (!ReservedStorageKeywords.isValidPathSegment(key)) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_KEY_INVALID);
+        }
+        if (ReservedStorageKeywords.isReserved(key)) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_KEY_RESERVED);
+        }
+        SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
+        String currentPrefix = systemConfig == null ? null : systemConfig.getDirectLinkPrefix();
+        String normalizedKey = ReservedStorageKeywords.normalize(key);
+        String normalizedPrefix = ReservedStorageKeywords.normalize(currentPrefix);
+        if (!normalizedPrefix.isEmpty() && normalizedKey.equals(normalizedPrefix)) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_KEY_RESERVED);
+        }
+    }
+
+
+
+    /**
+     * 校验本地存储源的文件路径：非空、绝对路径，且 canonical 归一化后不能是文件系统根目录。
+     *
+     * <p>本地存储源以 filePath 为根对外提供文件读写，挂载文件系统根会直接暴露服务器全部文件，
+     * 其他绝对路径均允许挂载。
+     *
+     * @param   request
+     *          保存存储源请求
+     */
+    private void validateLocalFilePath(SaveStorageSourceRequest request) {
+        if (request.getType() != StorageTypeEnum.LOCAL) {
+            return;
+        }
+        StorageSourceAllParamDTO allParam = request.getStorageSourceAllParam();
+        String filePath = allParam == null ? null : allParam.getFilePath();
+        if (StringUtils.isBlank(filePath)) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_LOCAL_FILE_PATH_INVALID, "本地存储源文件路径不能为空");
+        }
+        File file = new File(filePath);
+        if (!file.isAbsolute()) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_LOCAL_FILE_PATH_INVALID, "本地存储源文件路径必须是绝对路径");
+        }
+        String canonicalPath;
+        try {
+            canonicalPath = file.getCanonicalPath();
+        } catch (IOException e) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_LOCAL_FILE_PATH_INVALID, "本地存储源文件路径解析失败");
+        }
+        if (isFileSystemRoot(canonicalPath)) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_LOCAL_FILE_PATH_INVALID, "本地存储源文件路径不能是文件系统根目录");
+        }
+    }
+
+
+    private static boolean isFileSystemRoot(String canonicalPath) {
+        for (File root : File.listRoots()) {
+            try {
+                if (root.getCanonicalPath().equals(canonicalPath)) {
+                    return true;
+                }
+            } catch (IOException ignored) {
+                // 单个根目录解析失败不影响其余根目录的比较
+            }
+        }
+        return false;
+    }
+
+
+    private void initStorageContext(Integer storageId) {
+        StorageSource storageSource = findById(storageId);
+        List<StorageSourceConfig> storageSourceConfigList =
+                storageSourceConfigService.selectStorageConfigByStorageId(storageId);
+        StorageSourceInitDTO storageSourceInitDTO =
+                StorageSourceInitDTO.convert(storageSource, storageSourceConfigList);
+        StorageSourceContext.init(storageSourceInitDTO);
+        log.info("初始化存储源上下文成功, id: {}, name: {}", storageId, storageSource.getName());
+    }
+
+
+    /**
+     * 获取存储源初始化状态信息（避免 N+1 查询）
      *
      * @param   storageSource
-     *          存储源对象
+     *          存储源实体
      *
-     * @return  保存后对象
+     * @return  初始化状态信息，停用状态返回 null
      */
-    @Caching(evict = {
-            @CacheEvict(key = "#result.id"),
-            @CacheEvict(key = "'dto-' + #result.id"),
-            @CacheEvict(key = "#result.key")
-    })
-    public StorageSource saveOrUpdate(StorageSource storageSource) {
-        // 保存存储源基本信息
-        if (storageSource.getId() == null) {
-            storageSourceMapper.insert(storageSource);
-        } else {
-            // 判断是否修改了存储源别名，如果修改了则清除之前存储源别名的缓存。
-            StorageSource originStorageSource = storageSourceMapper.selectById(storageSource.getId());
-            if (!StringUtils.equals(originStorageSource.getKey(), storageSource.getKey())) {
-                ((StorageSourceService)AopContext.currentProxy()).clearCacheByStorageKey(originStorageSource.getKey());
-            }
-            storageSourceMapper.updateById(storageSource);
+    public InitializationInfoBO getInitializationInfo(StorageSource storageSource) {
+        if (storageSource == null) {
+            return null;
+        }
+        Integer storageId = storageSource.getId();
+
+        // 先从缓存获取（启动时初始化失败的信息保存在这里）
+        InitializationInfoBO cachedInfo = InitializationInfoBO.getInitializationInfo(storageId);
+        if (cachedInfo != null) {
+            return cachedInfo;
         }
 
-        // 如果没输入存储源 key, 则自动将 id 设置为 key
-        if (StringUtils.isEmpty(storageSource.getKey()) && !StringUtils.equals(storageSource.getId().toString(), storageSource.getKey())) {
-            storageSource.setKey(Convert.toStr(storageSource.getId()));
-            storageSourceMapper.updateById(storageSource);
+        // 缓存没有，检查上下文
+        try {
+            AbstractBaseFileService<?> service = StorageSourceContext.getByStorageId(storageId);
+            if (service.isInitialized()) {
+                return InitializationInfoBO.success();
+            } else {
+                return InitializationInfoBO.fail("存储源未初始化完成");
+            }
+        } catch (InvalidStorageSourceBizException e) {
+            // 存储源未在上下文中（可能是停用状态）
+            if (Boolean.TRUE.equals(storageSource.getEnable())) {
+                return InitializationInfoBO.fail("存储源初始化失败");
+            }
+            return null; // 停用状态不返回初始化信息
         }
-        zfileCacheManager.clearUserEnableStorageSourceCache();
-        return storageSource;
     }
 
 
     public StorageSourceConfigResult getStorageConfigSource(FileListConfigRequest fileListConfigRequest) {
         String storageKey = fileListConfigRequest.getStorageKey();
 
-        // 判断存储源是否存在.
-        StorageSource storageSource = ((StorageSourceService)AopContext.currentProxy()).findByStorageKey(storageKey);
+        StorageSource storageSource = findByStorageKey(storageKey);
         if (storageSource == null) {
             throw new InvalidStorageSourceBizException(storageKey);
         }
 
-        // 根据存储源 key 获取存储源 id
         Integer storageId = storageSource.getId();
 
-        // 拼接用户目录
         AbstractBaseFileService<IStorageParam> baseFileService = StorageSourceContext.getByStorageId(storageId);
         String fullPath = StringUtils.concat(baseFileService.getCurrentUserBasePath(), fileListConfigRequest.getPath());
 
         VerifyResultDTO verifyPassword = passwordConfigService.verifyPassword(storageId, fullPath, fileListConfigRequest.getPassword());
 
-        ReadmeConfig readmeByPath = null;
+        ResolvedReadme readmeByPath = null;
         if (verifyPassword.isPassed()) {
-            // 获取指定存储源路径下的 readme 信息
             readmeByPath = readmeConfigService.getByStorageAndPath(storageId, fileListConfigRequest.getPath(), storageSource.getCompatibilityReadme());
         } else {
-            log.info("文件夹密码验证失败，不获取 readme 信息, storageId: {}, path: {}, password: {}", storageId, fullPath, fileListConfigRequest.getPassword());
+            log.info("文件夹密码验证失败，不获取 readme 信息, storageId: {}, path: {}", storageId, fullPath);
         }
 
         StorageSourceConfigResult storageSourceConfigResult = storageSourceConvert.entityToConfigResult(storageSource, readmeByPath);
+        storageSourceConfigResult.setStorageId(storageId);
 
-        // 获取当前用户对该存储源的权限
         HashMap<String, Boolean> permissionMap = userStorageSourceService.getCurrentUserPermissionMapByStorageId(storageId);
         storageSourceConfigResult.setPermission(permissionMap);
 
-        // 获取存储源元数据
         storageSourceConfigResult.setMetadata(baseFileService.getStorageSourceMetadata());
 
         UserStorageSource userStorageSource = userStorageSourceService.getByUserIdAndStorageId(ZFileAuthUtil.getCurrentUserId(), storageId);
         if (userStorageSource == null) {
             storageSourceConfigResult.setRootPath(StrPool.SLASH);
         } else {
-            storageSourceConfigResult.setRootPath(userStorageSource.getRootPath());
+            storageSourceConfigResult.setRootPath(baseFileService.getCurrentUserBasePath());
         }
         return storageSourceConfigResult;
     }
 
-    @Transactional(rollbackFor = Exception.class)
+    /**
+     * 复制存储源，事务代码放到 copyStorageSourceData 中，只处理必要数据库操作，避免存储源初始化（含网络 I/O）产生大事务。
+     *
+     * @param   copyStorageSourceRequest
+     *          复制存储源请求
+     *
+     * @return  新存储源 ID
+     */
     public Integer copy(CopyStorageSourceRequest copyStorageSourceRequest) {
-        // 检查目标存储源别名是否已存在
         String toKey = copyStorageSourceRequest.getToKey();
-        boolean existByStorageKey = ((StorageSourceService)AopContext.currentProxy()).existByStorageKey(toKey);
+        validateStorageKey(toKey);
+        boolean existByStorageKey = existByStorageKey(toKey);
         if (existByStorageKey) {
             throw new BizException(ErrorCode.BIZ_STORAGE_KEY_EXIST);
         }
 
-        // 检查复制源是否存在
         Integer fromStorageId = copyStorageSourceRequest.getFromId();
-        StorageSource storageSource = ((StorageSourceService)AopContext.currentProxy()).findById(fromStorageId);
+        StorageSource storageSource = findById(fromStorageId);
         if (storageSource == null) {
             throw new InvalidStorageSourceBizException(fromStorageId);
         }
+        storageSourceLicensePolicy.checkCanCreateStorageSource();
 
-        StorageSource newStorageSource = new StorageSource();
-        BeanUtils.copyProperties(storageSource, newStorageSource);
-        newStorageSource.setId(null);
-        newStorageSource.setKey(copyStorageSourceRequest.getToKey());
-        newStorageSource.setName(copyStorageSourceRequest.getToName());
-        StorageSource dbSaveResult = ((StorageSourceService)AopContext.currentProxy()).saveOrUpdate(newStorageSource);
-        Integer newStorageId = dbSaveResult.getId();
-        log.info("复制存储源成功，源 [id: {}, name: {}, key: {}], 复制后 [id: {}, name: {}, key: {}, type: {}]",
-                fromStorageId, storageSource.getName(), storageSource.getKey(),
-                newStorageId, dbSaveResult.getName(),
-                dbSaveResult.getKey(), dbSaveResult.getType().getDescription());
+        // 事务内只做 DB 操作
+        CopyStorageSourceDataResult result = storageSourceTransactionService
+                .copyStorageSourceData(storageSource, copyStorageSourceRequest);
+        Integer newStorageId = result.newStorageId();
+        StorageSource dbSaveResult = result.dbSaveResult();
 
-        StorageSourceCopyEvent storageSourceCopyEvent = new StorageSourceCopyEvent(fromStorageId, newStorageId);
-        applicationEventPublisher.publishEvent(storageSourceCopyEvent);
+        // 事务外初始化，网络 I/O 不占用写锁
+        try {
+            List<StorageSourceConfig> storageSourceConfigList = storageSourceConfigService.selectStorageConfigByStorageId(newStorageId);
+            StorageSourceInitDTO storageSourceInitDTO = StorageSourceInitDTO.convert(dbSaveResult, storageSourceConfigList);
+            StorageSourceContext.init(storageSourceInitDTO);
+            log.info("初始化存储源成功, id: {}, name: {}, config size: {}",
+                    newStorageId, dbSaveResult.getName(), storageSourceConfigList.size());
+            InitializationInfoBO.putInitializationInfo(newStorageId, InitializationInfoBO.success());
+        } catch (Exception e) {
+            log.error("存储源初始化失败, id: {}", newStorageId, e);
+            String errorMsg = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
+            InitializationInfoBO.putInitializationInfo(newStorageId, InitializationInfoBO.fail(errorMsg));
+        }
 
-        // 初始化存储源
-        List<StorageSourceConfig> storageSourceConfigList = storageSourceConfigService.selectStorageConfigByStorageId(newStorageId);
-        StorageSourceInitDTO storageSourceInitDTO = StorageSourceInitDTO.convert(dbSaveResult, storageSourceConfigList);
-        StorageSourceContext.init(storageSourceInitDTO);
-        log.info("初始化存储源成功, id: {}, name: {}, config size: {}",
-                newStorageId, dbSaveResult.getName(), storageSourceConfigList.size());
-
+        storageSourceAuditRecorder.recordCopy(fromStorageId, newStorageId, dbSaveResult);
         return newStorageId;
+    }
+
+
+    /**
+     * 复制存储源事务内结果
+     */
+    public record CopyStorageSourceDataResult(Integer newStorageId, StorageSource dbSaveResult) {
     }
 
 }

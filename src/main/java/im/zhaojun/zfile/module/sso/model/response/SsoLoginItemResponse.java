@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.sso.model.response;
 
+import im.zhaojun.zfile.module.sso.model.enums.SsoProtocolType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -14,5 +15,8 @@ public class SsoLoginItemResponse {
 
     @Schema(title = "ICON", description = "登录页显示的图标，支持 URL、SVG、Base64 格式")
     private String icon;
+
+    @Schema(title = "认证协议")
+    private SsoProtocolType protocolType;
 
 }

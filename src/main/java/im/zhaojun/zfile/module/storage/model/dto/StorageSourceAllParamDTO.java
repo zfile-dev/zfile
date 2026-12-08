@@ -1,13 +1,17 @@
 package im.zhaojun.zfile.module.storage.model.dto;
 
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import cn.hutool.core.convert.Convert;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 import im.zhaojun.zfile.core.config.jackson.JSONStringDeserializer;
 import im.zhaojun.zfile.core.config.jackson.JSONStringSerializer;
+import im.zhaojun.zfile.module.storage.constant.StorageConfigConstant;
+import im.zhaojun.zfile.module.storage.model.entity.StorageSourceConfig;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.io.Serializable;
+import java.util.List;
 
 /**
  * 所有存储源的全部参数
@@ -35,11 +39,14 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "代理下载生成签名链接", example = "true")
     private boolean proxyPrivate;
 
-    @Schema(title = "accessKey", example = "LTAI4FjfXqXxQZQZ")
+    @Schema(title = "accessKey", example = "YOUR_ACCESS_KEY")
     private String accessKey;
 
-    @Schema(title = "secretKey", example = "QJIO19ASJIKL10ZL")
+    @Schema(title = "secretKey", example = "YOUR_SECRET_KEY")
     private String secretKey;
+
+    @Schema(title = "appKey", example = "YOUR_APP_KEY")
+    private String appKey;
 
     @Schema(title = "bucket 名称", example = "zfile-test")
     private String bucketName;
@@ -53,10 +60,10 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "端口", example = "8080")
     private String port;
 
-    @Schema(title = "访问令牌", example = "2.a6b7dbd428f731035f771b8d15063f61.86400.12929220")
+    @Schema(title = "访问令牌", example = "YOUR_ACCESS_TOKEN")
     private String accessToken;
 
-    @Schema(title = "刷新令牌", example = "15063f61.86400.1292922000-2346678-1243281asd-1asa")
+    @Schema(title = "刷新令牌", example = "YOUR_REFRESH_TOKEN")
     private String refreshToken;
 
     @Schema(title = "刷新令牌到期时间(秒)", example = "1752994685")
@@ -65,7 +72,7 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "接口请求频率限制", example = "1.5")
     private Double qps;
 
-    @Schema(title = "secretId", example = "LTAI4FjfXqXxQZQZ")
+    @Schema(title = "secretId", example = "YOUR_SECRET_ID")
     private String secretId;
 
     @Schema(title = "文件路径", example = "/root/")
@@ -74,14 +81,38 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "用户名", example = "admin")
     private String username;
 
-    @Schema(title = "密码", example = "123456")
+    @Schema(title = "密码", example = "YOUR_PASSWORD")
     private String password;
 
-    @Schema(title = "密钥", example = "-----BEGIN OPENSSH PRIVATE KEY-----\nxxxx\n-----END OPENSSH PRIVATE KEY-----")
+    @Schema(title = "密钥", example = "YOUR_PRIVATE_KEY")
     private String privateKey;
 
-    @Schema(title = "密钥 passphrase", example = "123456")
+    @Schema(title = "密钥 passphrase", example = "YOUR_PASSPHRASE")
     private String passphrase;
+
+    /**
+     * 用包装类型：请求省略时按参数默认值开启校验，而不是被当作 false。
+     */
+    @Schema(title = "SFTP 校验主机密钥", example = "true")
+    private Boolean verifyHostKey;
+
+    @Schema(title = "SFTP 主机密钥", example = "[192.168.1.10]:22 ssh-ed25519 SHA256:XGs8bEdJ5GKQwlTIjsXAyxw0lAODXiJ4PmQJ1Cq8BsY")
+    private String hostKey;
+
+    @Schema(title = "SMB 共享名", example = "public")
+    private String shareName;
+
+    @Schema(title = "SMB 认证方式", example = "password", allowableValues = {"password", "guest", "anonymous"})
+    private String authType;
+
+    @Schema(title = "SMB 域或工作组", example = "WORKGROUP")
+    private String authDomain;
+
+    @Schema(title = "SMB 要求签名", example = "false")
+    private boolean requireSigning;
+
+    @Schema(title = "SMB 要求加密", example = "false")
+    private boolean requireEncryption;
 
     @Schema(title = "域名", example = "http://zfile-test.oss-cn-beijing.aliyuncs.com")
     private String domain;
@@ -89,13 +120,13 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "基路径", example = "/root/")
     private String basePath;
 
-    @Schema(title = "token", example = "12e34awsde12")
+    @Schema(title = "token", example = "YOUR_TOKEN")
     private String token;
 
-    @Schema(title = "token 有效期", example = "1800")
+    @Schema(title = "私有空间下载签名有效期(秒)", example = "1800")
     private Integer tokenTime;
 
-    @Schema(title = "token 有效期", example = "1800")
+    @Schema(title = "代理下载签名有效期(秒)", example = "1800")
     private Integer proxyTokenTime;
 
     @Schema(title = "siteId", example = "ltzx124yu54z")
@@ -104,22 +135,13 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "listId", example = "nbmyuoya12sz")
     private String listId;
 
-    @Schema(title = "站点名称", example = "test")
-    private String siteName;
-
-    @Schema(title = "站点类型", example = "sites")
-    private String siteType;
-
     @Schema(title = "下载反代域名", example = "http://zfile-oroxy.zfile.vip")
     private String proxyDomain;
 
-    @Schema(title = "下载链接类型", example = "basic")
-    private String downloadLinkType;
-
-    @Schema(title = "clientId", example = "4a72d927-1917-418d-9eb2-1b365c53c1c5")
+    @Schema(title = "clientId", example = "YOUR_CLIENT_ID")
     private String clientId;
 
-    @Schema(title = "clientSecret", example = "l:zI-_yrW75lV8M61K@z.I2K@B/On6Q1a")
+    @Schema(title = "clientSecret", example = "YOUR_CLIENT_SECRET")
     private String clientSecret;
 
     @Schema(title = "回调地址", example = "https://zfile.jun6.net/onedrive/callback")
@@ -134,8 +156,26 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "编码格式", example = "UTF-8")
     private String encoding;
 
-    @Schema(title = "存储源 ID", example = "0AGrY0xF1D7PEUk9PV2")
+    @Schema(title = "单连接限速", example = "1024", description ="可限制单连接的下载速度, 单位为 KB/s. (多线程下载, 则为每个线程最大速度)")
+    private Integer limitSpeed;
+
+    @Schema(title = "存储源默认代理下载限速", example = "1024", description = "单位 KB/s，null 或小于等于 0 表示不限速；用户显式配置可覆盖并高于此值，多线程下载按单线程限速")
+    private Integer proxyLimitSpeed;
+
+    @Schema(title = "存储源默认代理上传限速", example = "1024", description = "单位 KB/s，null 或小于等于 0 表示不限速；用户显式配置可覆盖并高于此值")
+    private Integer proxyUploadLimitSpeed;
+
+    @Schema(title = "允许多线程下载", example = "true")
+    private boolean enableRange;
+
+    @Schema(title = "Google 共享云端硬盘 ID", description = "留空则访问个人「我的云端硬盘」", example = "0AGrY0xF1D7PEUk9PV2")
     private String driveId;
+
+    @Schema(title = "显示 Google Drive 与我共享内容", example = "false")
+    private boolean enableSharedWithMe;
+
+    @Schema(title = "启用 aws-chunked 分块编码", description = "省略时使用对应存储源类型的默认值")
+    private Boolean chunkedEncodingEnabled;
 
     @Schema(title = "启用代理上传", example = "true")
     private boolean enableProxyUpload;
@@ -149,8 +189,11 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "FTP 模式", example = "passive")
     private String ftpMode;
 
-    @Schema(title = "代理上传超时时间(秒)", example = "300")
-    private Integer proxyUploadTimeoutSecond;
+    @Schema(title = "FTP 连接协议", example = "ftpsExplicit", allowableValues = {"ftp", "ftpsExplicit", "ftpsImplicit"})
+    private String ftpProtocol = "ftp";
+
+    @Schema(title = "WebDAV 文件复制回退级别", example = "serverSide")
+    private String copyFallbackLevel;
 
     @Schema(title = "最大连接数", example = "8")
     private Integer maxConnections;
@@ -162,5 +205,36 @@ public class StorageSourceAllParamDTO implements Serializable {
     @JsonSerialize(using = JSONStringSerializer.class)
     @JsonDeserialize(using = JSONStringDeserializer.class)
     private String corsConfigList;
+
+    // ========== RestClient 相关配置 ==========
+    // 网络代理字段, 对应 RestClientParam 的 proxyId(引用代理池 network_proxy.id)
+    @Schema(title = "网络代理 ID", example = "1")
+    private Integer proxyId;
+
+    @Schema(title = "连接超时(秒)", example = "5")
+    private Integer connectTimeoutSecond;
+
+    @Schema(title = "读取超时(秒)", example = "20")
+    private Integer readTimeoutSecond;
+
+    /**
+     * 用存储源已保存的配置覆盖访问令牌、刷新令牌和令牌到期时间，其余参数保持表单值。
+     *
+     * @param   savedConfigList
+     *          存储源已保存的参数配置
+     */
+    public void applySavedTokens(List<StorageSourceConfig> savedConfigList) {
+        for (StorageSourceConfig config : savedConfigList) {
+            String value = config.getValue();
+            switch (config.getName()) {
+                case StorageConfigConstant.ACCESS_TOKEN_KEY -> accessToken = value;
+                case StorageConfigConstant.REFRESH_TOKEN_KEY -> refreshToken = value;
+                case StorageConfigConstant.REFRESH_TOKEN_EXPIRED_AT_KEY ->
+                        refreshTokenExpiredAt = value == null ? null : Convert.toInt(value);
+                default -> {
+                }
+            }
+        }
+    }
 
 }

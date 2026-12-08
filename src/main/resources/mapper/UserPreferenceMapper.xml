@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="im.zhaojun.zfile.module.user.mapper.UserPreferenceMapper">
+    <insert id="batchUpsert" databaseId="mysql">
+        insert into user_preference
+            (user_id, preference_key, preference_value, create_time, update_time)
+        values
+        <foreach collection="preferences" item="preference" separator=",">
+            (#{preference.userId}, #{preference.preferenceKey}, #{preference.preferenceValue},
+             #{preference.createTime}, #{preference.updateTime})
+        </foreach>
+        on duplicate key update
+            preference_value = values(preference_value),
+            update_time = values(update_time)
+    </insert>
+
+    <insert id="batchUpsert" databaseId="sqlite">
+        insert into user_preference
+            (user_id, preference_key, preference_value, create_time, update_time)
+        values
+        <foreach collection="preferences" item="preference" separator=",">
+            (#{preference.userId}, #{preference.preferenceKey}, #{preference.preferenceValue},
+             #{preference.createTime}, #{preference.updateTime})
+        </foreach>
+        on conflict(user_id, preference_key) do update set
+            preference_value = excluded.preference_value,
+            update_time = excluded.update_time
+    </insert>
+
+    <insert id="batchUpsert" databaseId="postgresql">
+        insert into user_preference
+            (user_id, preference_key, preference_value, create_time, update_time)
+        values
+        <foreach collection="preferences" item="preference" separator=",">
+            (#{preference.userId}, #{preference.preferenceKey}, #{preference.preferenceValue},
+             #{preference.createTime}, #{preference.updateTime})
+        </foreach>
+        on conflict(user_id, preference_key) do update set
+            preference_value = excluded.preference_value,
+            update_time = excluded.update_time
+    </insert>
+</mapper>

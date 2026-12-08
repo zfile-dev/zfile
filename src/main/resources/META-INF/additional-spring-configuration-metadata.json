@@ -56,11 +56,6 @@
             "description": "数据库文件路径."
         },
         {
-            "name": "zfile.debug",
-            "type": "java.lang.Boolean",
-            "description": "是否开启 debug 模式."
-        },
-        {
             "name": "zfile.directLinkPrefix",
             "type": "java.lang.String",
             "defaultValue": "directlink",

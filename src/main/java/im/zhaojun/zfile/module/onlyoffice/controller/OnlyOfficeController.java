@@ -1,49 +1,50 @@
 package im.zhaojun.zfile.module.onlyoffice.controller;
 
-import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.jwt.JWT;
 import cn.hutool.jwt.JWTUtil;
-import com.alibaba.fastjson2.JSONObject;
+import tools.jackson.databind.node.ObjectNode;
 import com.github.xiaoymin.knife4j.annotations.ApiOperationSupport;
+import im.zhaojun.zfile.module.onlyoffice.context.OnlyOfficeCallbackContext;
+import im.zhaojun.zfile.module.onlyoffice.model.OnlyOfficeCallback;
+import im.zhaojun.zfile.module.onlyoffice.model.OnlyOfficeCallbackStatus;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.config.ZFileProperties;
 import im.zhaojun.zfile.core.exception.biz.InvalidStorageSourceBizException;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.*;
+import im.zhaojun.zfile.module.onlyoffice.model.OnlyOfficeFile;
+import im.zhaojun.zfile.module.onlyoffice.model.request.OnlyOfficeConfigRequest;
+import im.zhaojun.zfile.module.onlyoffice.service.OnlyOfficeCallbackTokenVerifier;
+import im.zhaojun.zfile.module.onlyoffice.service.OnlyOfficeConfigService;
+import im.zhaojun.zfile.module.onlyoffice.service.OnlyOfficeDownloadService;
+import im.zhaojun.zfile.module.onlyoffice.service.OnlyOfficeHistoryRecorder;
+import im.zhaojun.zfile.module.onlyoffice.service.OnlyOfficePreviewAvailabilityService;
+import im.zhaojun.zfile.module.onlyoffice.util.OnlyOfficeKeyCacheUtils;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
-import im.zhaojun.zfile.module.onlyoffice.model.OnlyOfficeCallback;
-import im.zhaojun.zfile.module.onlyoffice.model.OnlyOfficeFile;
-import im.zhaojun.zfile.module.onlyoffice.service.OnlyOfficeConfigService;
-import im.zhaojun.zfile.module.storage.annotation.CheckPassword;
-import im.zhaojun.zfile.module.storage.context.StorageSourceContext;
+import im.zhaojun.zfile.module.user.util.ZFileAuthUtil;
 import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
-import im.zhaojun.zfile.module.storage.model.request.base.FileItemRequest;
 import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
+import im.zhaojun.zfile.module.storage.service.FilePreviewPasswordCheckService;
 import im.zhaojun.zfile.module.storage.service.StorageSourceService;
 import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
 import im.zhaojun.zfile.module.storage.service.base.AbstractProxyTransferService;
+import im.zhaojun.zfile.module.storage.service.query.StorageSourceResolver;
 import im.zhaojun.zfile.module.user.service.UserStorageSourceService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.beans.Beans;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URI;
 import java.net.URISyntaxException;
-import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 
 @Slf4j
@@ -52,194 +53,254 @@ import java.util.concurrent.locks.ReentrantLock;
 @RequestMapping("/onlyOffice")
 public class OnlyOfficeController {
 
-    @Resource
-    private SystemConfigService systemConfigService;
+    private final SystemConfigService systemConfigService;
 
-    @Resource
-    private StorageSourceService storageSourceService;
+    private final StorageSourceService storageSourceService;
 
-    @Resource
-    private UserStorageSourceService userStorageSourceService;
+    private final UserStorageSourceService userStorageSourceService;
 
-    @Resource
-    private OnlyOfficeConfigService onlyOfficeConfigService;
+    private final FilePreviewPasswordCheckService filePreviewPasswordCheckService;
+
+    private final StorageSourceResolver storageSourceResolver;
+
+    private final OnlyOfficeConfigService onlyOfficeConfigService;
+
+    private final OnlyOfficePreviewAvailabilityService onlyOfficePreviewAvailabilityService;
+
+    private final OnlyOfficeDownloadService onlyOfficeDownloadService;
+
+    private final OnlyOfficeHistoryRecorder onlyOfficeHistoryRecorder;
+
+    private final OnlyOfficeCallbackTokenVerifier onlyOfficeCallbackTokenVerifier;
+
+    private final ZFileProperties zFileProperties;
+
+    public OnlyOfficeController(SystemConfigService systemConfigService, StorageSourceService storageSourceService,
+                                UserStorageSourceService userStorageSourceService,
+                                FilePreviewPasswordCheckService filePreviewPasswordCheckService,
+                                StorageSourceResolver storageSourceResolver,
+                                OnlyOfficeConfigService onlyOfficeConfigService,
+                                OnlyOfficePreviewAvailabilityService onlyOfficePreviewAvailabilityService,
+                                OnlyOfficeDownloadService onlyOfficeDownloadService,
+                                OnlyOfficeHistoryRecorder onlyOfficeHistoryRecorder,
+                                OnlyOfficeCallbackTokenVerifier onlyOfficeCallbackTokenVerifier,
+                                ZFileProperties zFileProperties) {
+        this.systemConfigService = systemConfigService;
+        this.storageSourceService = storageSourceService;
+        this.userStorageSourceService = userStorageSourceService;
+        this.filePreviewPasswordCheckService = filePreviewPasswordCheckService;
+        this.storageSourceResolver = storageSourceResolver;
+        this.onlyOfficeConfigService = onlyOfficeConfigService;
+        this.onlyOfficePreviewAvailabilityService = onlyOfficePreviewAvailabilityService;
+        this.onlyOfficeDownloadService = onlyOfficeDownloadService;
+        this.onlyOfficeHistoryRecorder = onlyOfficeHistoryRecorder;
+        this.onlyOfficeCallbackTokenVerifier = onlyOfficeCallbackTokenVerifier;
+        this.zFileProperties = zFileProperties;
+    }
 
     private static final String CALLBACK_ERROR_MSG = "{\"error\":1}";
 
     private static final String CALLBACK_SUCCESS_MSG = "{\"error\":0}";
 
-    /**
-     * OnlyOffice 回调所有需要处理的状态(保存 + 错误), 用于清理 key 缓存.
-     */
-    public static final List<Integer> SUPPORTED_STATUS = List.of(2, 3, 6, 7);
+    private static final List<Integer> SAVE_STATUS =
+            List.of(OnlyOfficeCallbackStatus.READY_FOR_SAVING, OnlyOfficeCallbackStatus.FORCE_SAVE);
 
-    /**
-     * OnlyOffice 回调真正需要保存写入存储的状态. 错误状态(3, 7)只清缓存, 不写文件.
-     */
-    private static final List<Integer> SAVE_STATUS = List.of(2, 6);
-
-    private static final int ONLY_OFFICE_DOWNLOAD_CONNECT_TIMEOUT_MILLIS = 5_000;
-
-    private static final int ONLY_OFFICE_DOWNLOAD_READ_TIMEOUT_MILLIS = 30_000;
-
-    private static final int ONLY_OFFICE_DOWNLOAD_MAX_REDIRECTS = 5;
+    private static final List<Integer> FAILED_STATUS =
+            List.of(OnlyOfficeCallbackStatus.SAVE_ERROR, OnlyOfficeCallbackStatus.FORCE_SAVE_ERROR);
 
     @ApiOperationSupport(order = 3)
     @Operation(summary = "OnlyOffice 预览文件", description = "根据传入的文件信息, 生成 OnlyOffice 预览所需的 JSON 数据.")
     @PostMapping("/config/token")
-    @CheckPassword(storageKeyFieldExpression = "[0].storageKey",
-            pathFieldExpression = "[0].path",
-            pathIsDirectory = false,
-            passwordFieldExpression = "[0].password")
-    public AjaxJson<JSONObject> getPreviewFileJSONInfo(@Valid @RequestBody FileItemRequest fileItemRequest) {
+    public AjaxJson<ObjectNode> getPreviewFileJSONInfo(@Valid @RequestBody OnlyOfficeConfigRequest fileItemRequest) {
+        fileItemRequest.handleDefaultValue();
         String storageKey = fileItemRequest.getStorageKey();
         Integer storageId = storageSourceService.findIdByKey(storageKey);
         if (storageId == null) {
             throw new InvalidStorageSourceBizException(storageKey);
         }
 
-        fileItemRequest.handleDefaultValue();
+        filePreviewPasswordCheckService.verifyPreviewFileAccess(storageKey,
+                fileItemRequest.getPath(),
+                fileItemRequest.getPassword());
+        onlyOfficePreviewAvailabilityService.verify();
 
-        AbstractBaseFileService<?> fileService = StorageSourceContext.getByStorageId(storageId);
-        // 原始(用户视角)路径, 不含用户根目录, 回调时用它直接调 uploadFile, 避免重复拼接.
+        // 保存原始路径（不含 rootPath）
         String originalPath = fileItemRequest.getPath();
 
+        AbstractBaseFileService<?> fileService = storageSourceResolver.getByStorageId(storageId);
+        FileItemResult fileInfo;
         try {
-            FileItemResult fileInfo = fileService.getFileItem(originalPath);
+            fileInfo = fileService.getFileItem(originalPath);
             if (fileInfo == null) {
-                throw new BizException("文件不存在");
+                throw new BizException(ErrorCode.BIZ_FILE_NOT_EXIST);
             }
-
-            // 拼接出完整路径作为缓存键, 让不同用户根目录下的同名文件互不冲突,
-            // 同时同一物理文件的多人预览能命中同一个 OnlyOffice 协同编辑 key.
-            String fullPath = StringUtils.concat(fileService.getCurrentUserBasePath(), originalPath);
-
-            boolean hasUploadPermission = userStorageSourceService.hasCurrentUserStorageOperatorPermission(storageId, FileOperatorTypeEnum.UPLOAD);
-
-            Integer currentUserId = ZFileAuthUtil.getCurrentUserId();
-            // 把发起预览的用户 ID 一并写入缓存, 回调时据此校验权限, 避免信任回调中的 users 字段.
-            OnlyOfficeFile onlyOfficeFile = new OnlyOfficeFile(storageKey, fullPath, originalPath, currentUserId, false);
-
-            JSONObject onlyOfficePayload = onlyOfficeConfigService.createConfig(fileInfo, onlyOfficeFile, hasUploadPermission);
-            return AjaxJson.getSuccessData(onlyOfficePayload);
+        } catch (BizException e) {
+            throw e;
         } catch (Exception e) {
-            throw new BizException("获取文件信息失败: " + e.getMessage());
+            log.warn("获取 OnlyOffice 预览文件信息失败, storageId={}, exception={}",
+                    storageId, e.getClass().getSimpleName());
+            throw new BizException(ErrorCode.BIZ_ONLYOFFICE_PREVIEW_UNAVAILABLE);
         }
+
+        OnlyOfficeFile onlyOfficeFile = currentUserFile(fileService, storageKey, originalPath);
+
+        boolean hasDownloadPermission = userStorageSourceService.hasCurrentUserStorageOperatorPermission(storageId, FileOperatorTypeEnum.DOWNLOAD);
+        boolean allowEdit = !zFileProperties.isDemoSite()
+                && userStorageSourceService.hasOnlyOfficeEditPermission(onlyOfficeFile.getUserId(), storageId);
+        // 历史入口仅在历史总开关开启且具备编辑权限下启用。
+        boolean allowHistory = onlyOfficeHistoryRecorder.isEnabled(systemConfigService.getSystemConfig())
+                && allowEdit;
+
+        // 为 OnlyOffice 获取或生成文件 Key，同时记录路径和用户信息用于回调
+        ObjectNode onlyOfficePayload = onlyOfficeConfigService.createConfig(fileInfo,
+                onlyOfficeFile,
+                allowEdit,
+                hasDownloadPermission,
+                allowHistory);
+        return AjaxJson.getSuccessData(onlyOfficePayload);
     }
 
-
     @RequestMapping("/callback")
-    public String callBack(@RequestBody OnlyOfficeCallback onlyOfficeCallback) {
+    public String callBack(@RequestBody OnlyOfficeCallback onlyOfficeCallback,
+                           @RequestHeader(value = "Authorization", required = false) String authorization) {
         if (log.isDebugEnabled()) {
-            log.debug("OnlyOffice 回调信息: {}, {}", onlyOfficeCallback.getStatus(), onlyOfficeCallback);
+            // 仅打安全字段：onlyOfficeCallback 的 toString 会输出 token(JWT)、url/changesurl 直链与完整 history，违反日志脱敏规范
+            log.debug("OnlyOffice 回调信息: status={}, key={}", onlyOfficeCallback.getStatus(), onlyOfficeCallback.getKey());
         }
-
-        SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
+        var systemConfig = systemConfigService.getSystemConfig();
         String onlyOfficeSecret = systemConfig.getOnlyOfficeSecret();
-        // 未配置 secret 时, callback 无法验签, 直接拒绝, 避免被未授权请求触发存储写入.
         if (StrUtil.isBlank(onlyOfficeSecret)) {
-            log.warn("OnlyOffice 回调被拒绝: 未配置 Secret, key={}, status={}",
+            log.warn("OnlyOffice 回调被拒绝: 未配置 Secret, key={}, status={}", onlyOfficeCallback.getKey(), onlyOfficeCallback.getStatus());
+            return CALLBACK_ERROR_MSG;
+        }
+
+        // 兼容 OnlyOffice 两种 token 投递方式：Header 优先（DS 默认 token-in-header 模式），回退 body token（token-in-body 模式）
+        String token = onlyOfficeCallbackTokenVerifier.resolveToken(authorization, onlyOfficeCallback.getToken());
+        if (StrUtil.isBlank(token)) {
+            log.error("OnlyOffice 回调无 token (body 与 Authorization 头均无): 疑似 DS 未启用 JWT(JWT_ENABLED=false) 或 DS 未配置 secret;"
+                    + " 若 DS 已签名但 secret 不一致会走验签失败分支. key={}, status={}",
                     onlyOfficeCallback.getKey(), onlyOfficeCallback.getStatus());
             return CALLBACK_ERROR_MSG;
         }
 
-        if (StrUtil.isBlank(onlyOfficeCallback.getToken())) {
-            log.error("OnlyOffice 回调 Token 为空: key={}, status={}",
+        if (!JWTUtil.verify(token, StrUtil.bytes(onlyOfficeSecret, StandardCharsets.UTF_8))) {
+            log.error("OnlyOffice 回调 Token 验证失败: 疑似 DS JWT_SECRET 与 ZFile onlyOfficeSecret 不一致. key={}, status={}",
                     onlyOfficeCallback.getKey(), onlyOfficeCallback.getStatus());
             return CALLBACK_ERROR_MSG;
         }
 
-        if (!JWTUtil.verify(onlyOfficeCallback.getToken(), StrUtil.bytes(onlyOfficeSecret, StandardCharsets.UTF_8))) {
-            log.error("OnlyOffice 回调 Token 验证失败: key={}, status={}",
+        OnlyOfficeCallback verifiedCallback = onlyOfficeCallbackTokenVerifier.parseVerifiedCallback(token);
+        if (verifiedCallback == null) {
+            log.warn("OnlyOffice 回调被拒绝: Token 内没有回调数据. key={}, status={}",
                     onlyOfficeCallback.getKey(), onlyOfficeCallback.getStatus());
             return CALLBACK_ERROR_MSG;
         }
 
-        // 仅在真正需要保存写入存储时再执行 URL 下载与上传; 错误状态(3, 7)仍然清掉 key 缓存.
-        if (!SUPPORTED_STATUS.contains(onlyOfficeCallback.getStatus())) {
-            return CALLBACK_SUCCESS_MSG;
+        if (SAVE_STATUS.contains(verifiedCallback.getStatus())) {
+            if (zFileProperties.isDemoSite()) {
+                log.warn("演示站忽略 OnlyOffice 保存回调: key={}, status={}",
+                        verifiedCallback.getKey(), verifiedCallback.getStatus());
+                return CALLBACK_SUCCESS_MSG;
+            }
+            return handleSaveCallback(verifiedCallback, systemConfig);
         }
 
+        if (FAILED_STATUS.contains(verifiedCallback.getStatus())
+                && onlyOfficeHistoryRecorder.isEnabled(systemConfig)) {
+            onlyOfficeHistoryRecorder.recordFailedCallback(verifiedCallback);
+        }
+        return CALLBACK_SUCCESS_MSG;
+    }
+
+    /**
+     * 处理保存回调（status=2/6）：校验、加锁、按历史开关分流保存逻辑.
+     *
+     * @param   onlyOfficeCallback
+     *          已验签 token 内的回调数据
+     *
+     * @param   systemConfig
+     *          系统配置快照
+     *
+     * @return  回调响应字符串
+     */
+    private String handleSaveCallback(OnlyOfficeCallback onlyOfficeCallback, SystemConfigDTO systemConfig) {
         String key = onlyOfficeCallback.getKey();
-        OnlyOfficeFile onlyOfficeFile = OnlyOfficeKeyCacheUtils.removeByKey(key);
-        // 文件不存在或者存储策略不存在, 直接返回错误信息.
-        if (onlyOfficeFile == null) {
+        OnlyOfficeFile lockTarget = OnlyOfficeKeyCacheUtils.peekByKey(key);
+        if (lockTarget == null) {
             return CALLBACK_ERROR_MSG;
         }
-
-        ReentrantLock lock = OnlyOfficeKeyCacheUtils.getLock(onlyOfficeFile);
+        ReentrantLock lock = OnlyOfficeKeyCacheUtils.getLock(lockTarget);
         lock.lock();
         if (log.isDebugEnabled()) {
             log.debug("开始处理 OnlyOffice 文件: {}, 加锁", key);
         }
         try {
-            // 错误状态仅清缓存, 不写入存储.
-            if (!SAVE_STATUS.contains(onlyOfficeCallback.getStatus())) {
-                return CALLBACK_SUCCESS_MSG;
-            }
-
-            // 校验回调 body 中的 key 是否与 token payload 中的 key 一致, 防止用其他文档的 token 写本文档.
-            if (!isCallbackTokenKeyMatched(onlyOfficeCallback)) {
-                log.warn("OnlyOffice 回调 Token 与 key 不匹配: key={}, status={}",
-                        key, onlyOfficeCallback.getStatus());
+            // 等锁期间同 key 的回调可能已保存完成并移除 key，因此持锁后再读取或消费 key，取不到时不重复保存。
+            // 历史功能需要支持 status=6 续编和失败重试，因此先非消费式读取会话 key，
+            // 仅在 status=2 成功保存后移除；未启用历史功能时按一次性会话消费 key。
+            boolean historyEnabled = onlyOfficeHistoryRecorder.isEnabled(systemConfig);
+            OnlyOfficeFile onlyOfficeFile = historyEnabled
+                    ? OnlyOfficeKeyCacheUtils.peekByKey(key)
+                    : OnlyOfficeKeyCacheUtils.removeByKey(key);
+            if (onlyOfficeFile == null) {
                 return CALLBACK_ERROR_MSG;
             }
 
-            // 预览发放时不允许编辑, 即使签名有效也拒绝写入.
+            // 文件不存在或者存储策略不存在, 直接返回错误信息.
+            AbstractBaseFileService<?> storageServiceByKey = storageSourceResolver.getByStorageKey(onlyOfficeFile.getStorageKey());
+            if (storageServiceByKey == null) {
+                return CALLBACK_ERROR_MSG;
+            }
             if (!onlyOfficeFile.isAllowEdit()) {
                 log.warn("OnlyOffice 回调保存被拒绝: 预览配置不允许编辑, key={}, storageKey={}, path={}",
                         key, onlyOfficeFile.getStorageKey(), onlyOfficeFile.getPathAndName());
                 return CALLBACK_ERROR_MSG;
             }
 
-            AbstractBaseFileService<?> storageServiceByKey = StorageSourceContext.getByStorageKey(onlyOfficeFile.getStorageKey());
-            if (storageServiceByKey == null) {
-                return CALLBACK_ERROR_MSG;
-            }
+            // 设置 OnlyOffice 回调上下文，用于传递用户信息
+            OnlyOfficeCallbackContext.set(onlyOfficeFile.getUserId(), onlyOfficeFile.getBasePath());
 
-            Integer cachedUserId = onlyOfficeFile.getUserId();
-            Integer storageId = storageSourceService.findIdByKey(onlyOfficeFile.getStorageKey());
-            // 使用预览时缓存的用户身份重新校验权限, 而非信任 callback 中的 users.
-            if (storageId == null
-                    || !userStorageSourceService.hasUserStorageOperatorPermission(cachedUserId, storageId, FileOperatorTypeEnum.UPLOAD)) {
-                log.warn("OnlyOffice 回调保存被拒绝: 缓存用户无上传权限, key={}, storageId={}, userId={}",
-                        key, storageId, cachedUserId);
-                return CALLBACK_ERROR_MSG;
-            }
+            try {
+                Integer storageId = storageServiceByKey.getStorageId();
+                if (!userStorageSourceService.hasOnlyOfficeEditPermission(onlyOfficeFile.getUserId(), storageId)) {
+                    log.warn("OnlyOffice 回调保存被拒绝: 用户无保存权限, key={}, storageId={}, userId={}",
+                            key, storageId, onlyOfficeFile.getUserId());
+                    return CALLBACK_ERROR_MSG;
+                }
 
-            // 切换为预览时记录的用户身份, 让下游 service 的 getCurrentUserBasePath / 权限判断生效.
-            if (cachedUserId != null) {
-                StpUtil.login(cachedUserId);
-            }
+                if (log.isDebugEnabled()) {
+                    log.debug("开始保存 OnlyOffice 文件: {}, {}", onlyOfficeFile.getStorageKey(), onlyOfficeFile.getPathAndName());
+                }
 
-            if (log.isDebugEnabled()) {
-                log.debug("开始保存 OnlyOffice 文件: {}, {}", onlyOfficeFile.getStorageKey(), onlyOfficeFile.getPathAndName());
-            }
-
-            if (Beans.isInstanceOf(storageServiceByKey, AbstractProxyTransferService.class)) {
                 AbstractProxyTransferService<?> proxyUploadService = (AbstractProxyTransferService<?>) storageServiceByKey;
                 try {
-                    URLConnection connection = openOnlyOfficeDownloadConnection(onlyOfficeCallback.getUrl(), systemConfig.getOnlyOfficeUrl());
-                    long contentLength = connection.getContentLengthLong();
-                    try (InputStream inputStream = connection.getInputStream()) {
-                        // 使用原始相对路径(不含用户根目录), 由 uploadFile 内部按当前登录身份重新拼接 getCurrentUserBasePath,
-                        // 避免缓存中的完整路径再叠加一次根目录, 把文件写到 /根目录/根目录/文件名 这样的错误位置.
-                        String originalPath = onlyOfficeFile.getOriginalPath();
-                        proxyUploadService.uploadFile(originalPath, inputStream, contentLength);
+                    if (historyEnabled) {
+                        onlyOfficeHistoryRecorder.saveWithHistory(onlyOfficeFile, onlyOfficeCallback,
+                                proxyUploadService, systemConfig.getOnlyOfficeUrl());
+                    } else {
+                        onlyOfficeDownloadService.downloadAndOverwrite(onlyOfficeCallback.getUrl(), systemConfig.getOnlyOfficeUrl(),
+                                proxyUploadService, onlyOfficeFile.getOriginalPath());
                     }
                 } catch (IOException | URISyntaxException e) {
                     log.warn("OnlyOffice 回调下载地址拒绝或访问失败: key={}, urlHost={}, reason={}",
-                            key, safeHost(onlyOfficeCallback.getUrl()), e.getMessage());
+                            key, onlyOfficeDownloadService.safeHost(onlyOfficeCallback.getUrl()), e.getMessage());
                     return CALLBACK_ERROR_MSG;
                 } catch (Exception e) {
                     log.error("回调保存 OnlyOffice 文件失败: key={}, storageKey={}",
                             key, onlyOfficeFile.getStorageKey(), e);
                     return CALLBACK_ERROR_MSG;
                 }
-            }
 
-            if (log.isDebugEnabled()) {
-                log.debug("完成保存 OnlyOffice 文件: {}, {}", onlyOfficeFile.getStorageKey(), onlyOfficeFile.getPathAndName());
+                if (log.isDebugEnabled()) {
+                    log.debug("完成保存 OnlyOffice 文件: {}, {}", onlyOfficeFile.getStorageKey(), onlyOfficeFile.getPathAndName());
+                }
+            } finally {
+                // 清理回调上下文，防止内存泄漏
+                OnlyOfficeCallbackContext.clear();
+            }
+            // 历史开启时仅成功的终态保存移除 key；强制保存和失败回调保留 key 供续编或重试。
+            if (historyEnabled && onlyOfficeCallback.getStatus() == OnlyOfficeCallbackStatus.READY_FOR_SAVING) {
+                OnlyOfficeKeyCacheUtils.removeByKey(key);
             }
         } finally {
             if (log.isDebugEnabled()) {
@@ -251,119 +312,24 @@ public class OnlyOfficeController {
     }
 
     /**
-     * 校验 callback body 中的 key 与 JWT payload 中的 key 一致.
-     * 防止: 攻击者拿到文档 A 的 token, 在 body 中改 key 指向文档 B.
+     * 按当前用户在存储源的授权根目录定位文件。pathAndName 为含用户根目录的完整路径，作为 OnlyOffice key 缓存和历史记录的文件标识；
+     * originalPath 保留请求中的相对路径。
+     *
+     * @param   fileService
+     *          存储源服务
+     *
+     * @param   storageKey
+     *          存储源 key
+     *
+     * @param   path
+     *          相对用户根目录的文件路径
+     *
+     * @return  OnlyOffice 文件信息
      */
-    private boolean isCallbackTokenKeyMatched(OnlyOfficeCallback onlyOfficeCallback) {
-        try {
-            JWT jwt = JWTUtil.parseToken(onlyOfficeCallback.getToken());
-            Object callbackKey = jwt.getPayload("key");
-            if (callbackKey != null && Objects.equals(onlyOfficeCallback.getKey(), callbackKey.toString())) {
-                return true;
-            }
-
-            // 预览生成时, key 嵌套在 document.key 中.
-            Object document = jwt.getPayload("document");
-            if (document instanceof java.util.Map) {
-                Object documentKey = ((java.util.Map<?, ?>) document).get("key");
-                if (documentKey != null && Objects.equals(onlyOfficeCallback.getKey(), documentKey.toString())) {
-                    return true;
-                }
-            }
-            return false;
-        } catch (Exception e) {
-            log.warn("OnlyOffice 回调 Token 解析失败: key={}, status={}",
-                    onlyOfficeCallback.getKey(), onlyOfficeCallback.getStatus());
-            return false;
-        }
+    static OnlyOfficeFile currentUserFile(AbstractBaseFileService<?> fileService, String storageKey, String path) {
+        String basePath = fileService.getCurrentUserBasePath();
+        return new OnlyOfficeFile(storageKey, StringUtils.concat(basePath, path), path, basePath,
+                ZFileAuthUtil.getCurrentUserId());
     }
 
-    /**
-     * 严格校验 OnlyOffice 回调中的下载地址必须与系统配置中的 OnlyOffice Document Server 同源,
-     * 同时限制重定向次数与超时, 避免 SSRF 触达内网或任意域名.
-     */
-    private URLConnection openOnlyOfficeDownloadConnection(String callbackUrl, String onlyOfficeUrl) throws IOException, URISyntaxException {
-        URI currentUri = parseHttpUri(callbackUrl);
-        URI onlyOfficeUri = parseHttpUri(onlyOfficeUrl);
-
-        for (int i = 0; i <= ONLY_OFFICE_DOWNLOAD_MAX_REDIRECTS; i++) {
-            validateOnlyOfficeUrl(currentUri, onlyOfficeUri);
-            URLConnection connection = currentUri.toURL().openConnection();
-            connection.setConnectTimeout(ONLY_OFFICE_DOWNLOAD_CONNECT_TIMEOUT_MILLIS);
-            connection.setReadTimeout(ONLY_OFFICE_DOWNLOAD_READ_TIMEOUT_MILLIS);
-
-            if (connection instanceof HttpURLConnection httpConnection) {
-                // 关闭自动重定向, 手动校验每一跳目标依然命中白名单.
-                httpConnection.setInstanceFollowRedirects(false);
-                int responseCode = httpConnection.getResponseCode();
-                if (isRedirect(responseCode)) {
-                    String location = httpConnection.getHeaderField("Location");
-                    httpConnection.disconnect();
-                    if (StrUtil.isBlank(location)) {
-                        throw new IOException("OnlyOffice 下载地址重定向缺少 Location");
-                    }
-                    currentUri = currentUri.resolve(location);
-                    continue;
-                }
-            }
-
-            return connection;
-        }
-
-        throw new IOException("OnlyOffice 下载地址重定向次数超过限制");
-    }
-
-    private URI parseHttpUri(String rawUrl) throws URISyntaxException {
-        if (StrUtil.isBlank(rawUrl)) {
-            throw new URISyntaxException("", "OnlyOffice URL 不能为空");
-        }
-        URI uri = new URI(rawUrl).normalize();
-        String scheme = uri.getScheme();
-        if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
-            throw new URISyntaxException(rawUrl, "OnlyOffice URL 仅支持 http/https");
-        }
-        if (StrUtil.isBlank(uri.getHost())) {
-            throw new URISyntaxException(rawUrl, "OnlyOffice URL host 不能为空");
-        }
-        return uri;
-    }
-
-    private void validateOnlyOfficeUrl(URI callbackUri, URI onlyOfficeUri) throws IOException {
-        if (!normalizeScheme(callbackUri).equals(normalizeScheme(onlyOfficeUri))
-                || !normalizeHost(callbackUri).equals(normalizeHost(onlyOfficeUri))
-                || normalizePort(callbackUri) != normalizePort(onlyOfficeUri)) {
-            throw new IOException("OnlyOffice 下载地址与配置的 Document Server 不匹配");
-        }
-    }
-
-    private String normalizeScheme(URI uri) {
-        return uri.getScheme().toLowerCase(Locale.ROOT);
-    }
-
-    private String normalizeHost(URI uri) {
-        return uri.getHost().toLowerCase(Locale.ROOT);
-    }
-
-    private int normalizePort(URI uri) {
-        if (uri.getPort() != -1) {
-            return uri.getPort();
-        }
-        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
-    }
-
-    private boolean isRedirect(int responseCode) {
-        return responseCode == HttpURLConnection.HTTP_MOVED_PERM
-                || responseCode == HttpURLConnection.HTTP_MOVED_TEMP
-                || responseCode == HttpURLConnection.HTTP_SEE_OTHER
-                || responseCode == 307
-                || responseCode == 308;
-    }
-
-    private String safeHost(String rawUrl) {
-        try {
-            return new URI(rawUrl).getHost();
-        } catch (Exception e) {
-            return "";
-        }
-    }
 }

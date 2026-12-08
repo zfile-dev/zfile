@@ -1,0 +1,1 @@
+DROP TABLE access_rule_policy_user_setting;

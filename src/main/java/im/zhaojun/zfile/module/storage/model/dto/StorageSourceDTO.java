@@ -1,6 +1,7 @@
 package im.zhaojun.zfile.module.storage.model.dto;
 
 import com.baomidou.mybatisplus.annotation.TableField;
+import im.zhaojun.zfile.module.storage.model.enums.GalleryModeEnum;
 import im.zhaojun.zfile.module.storage.model.enums.SearchModeEnum;
 import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -35,23 +36,8 @@ public class StorageSourceDTO implements Serializable {
     @Schema(title = "是否启用", example = "true")
     private boolean enable;
 
-    @Schema(title = "是否启用文件操作功能", example = "true", description ="是否启用文件上传，编辑，删除等操作.")
-    private Boolean enableFileOperator;
-
-    @Schema(title = "是否允许匿名进行文件操作", example = "true", description ="是否允许匿名进行文件上传，编辑，删除等操作.")
-    private Boolean enableFileAnnoOperator;
-
-    @Schema(title = "是否开启缓存", example = "true")
-    private boolean enableCache;
-
-    @Schema(title = "是否开启缓存自动刷新", example = "true")
-    private boolean autoRefreshCache;
-
     @Schema(title = "是否开启搜索", example = "true")
     private boolean searchEnable;
-
-    @Schema(title = "搜索是否忽略大小写", example = "true")
-    private boolean searchIgnoreCase;
 
     @TableField(value = "`search_mode`")
     @Schema(title = "搜索模式", example = "SEARCH_CACHE", description ="仅从缓存中搜索或直接全量搜索")
@@ -63,10 +49,16 @@ public class StorageSourceDTO implements Serializable {
     @Schema(title = "存储源拓展属性")
     private StorageSourceAllParamDTO storageSourceAllParam;
 
-    @Schema(title = "是否默认开启图片模式", example = "true")
-    private boolean defaultSwitchToImgMode;
-    
-    @Schema(title = "兼容 readme 模式", example = "true", description ="兼容模式, 目录文档读取 readme.md 文件")
+    @Schema(title = "画廊自动切换模式", example = "DIRECTORY_RATIO")
+    private GalleryModeEnum galleryMode;
+
+    @Schema(title = "自动进入画廊的图片占比阈值", example = "70")
+    private Integer galleryAutoRatio;
+
+    @Schema(title = "自动进入画廊的最少图片数量", example = "3")
+    private Integer galleryAutoMinImageCount;
+
+    @Schema(title = "读取 readme.md", example = "true", description = "当前目录未匹配目录文档规则时，在底部显示 readme.md 的内容，文件名忽略大小写")
     private Boolean compatibilityReadme;
 
 }

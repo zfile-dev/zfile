@@ -1,82 +1,68 @@
 package im.zhaojun.zfile.core.config.spring;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.BeanProperty;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.deser.ContextualDeserializer;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.BeanProperty;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.exc.InvalidFormatException;
+import im.zhaojun.zfile.core.util.EnumConvertUtils;
+import im.zhaojun.zfile.core.util.StringUtils;
 import lombok.Setter;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.jackson.JsonComponent;
-
-import java.io.IOException;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.util.Objects;
+import org.springframework.boot.jackson.JacksonComponent;
 
 /**
- * Jackson 枚举反序列化器, 用于将接收请求中的参数(一般为字符串)转换为枚举对象.
+ * Jackson 枚举反序列化器，按 {@link EnumConvertUtils} 的线上值规则把请求体中的值转换为枚举.
  *
  * @author zhaojun
  */
 @Setter
-@Slf4j
-@JsonComponent
-public class JacksonEnumDeserializer extends JsonDeserializer<Enum<?>> implements ContextualDeserializer {
+@JacksonComponent
+public class JacksonEnumDeserializer extends ValueDeserializer<Enum<?>> {
 
-	private Class<?> clazz;
+    private Class<?> clazz;
 
     /**
-     * 反序列化操作
+     * 将请求值反序列化为当前上下文中的枚举类型。
      *
      * @param   jsonParser
-     *          json 解析器
-     *
+     *          JSON 解析器
      * @param   ctx
      *          反序列化上下文
      *
-     * @return  反序列化后的枚举值
-     * @throws  IOException  反序列化异常
-	 */
-	@Override
-	public Enum<?> deserialize(JsonParser jsonParser, DeserializationContext ctx) throws IOException {
-		Class<?> enumType = clazz;
-		if (Objects.isNull(enumType) || !enumType.isEnum()) {
-			return null;
-		}
-		String text = jsonParser.getText();
-		Method method = StringToEnumConverterFactory.getMethod(clazz);
-		Enum<?>[] enumConstants = (Enum<?>[]) enumType.getEnumConstants();
+     * @return  反序列化后的枚举值；空字符串视为未传值，返回 null
+     * @throws  JacksonException
+     *          读取 JSON 失败，或非空字符串不对应任何枚举值时抛出 {@link InvalidFormatException}
+     */
+    @Override
+    public Enum<?> deserialize(JsonParser jsonParser, DeserializationContext ctx) throws JacksonException {
+        String text = jsonParser.getText();
+        if (StringUtils.isEmpty(text)) {
+            return null;
+        }
+        Enum<?> value = EnumConvertUtils.convertStrToEnum(clazz, text);
+        if (value == null) {
+            throw InvalidFormatException.from(jsonParser, "无效的枚举值", text, clazz);
+        }
+        return value;
+    }
 
-		// 将值与枚举对象对应并缓存
-		for (Enum<?> e : enumConstants) {
-			try {
-				if (Objects.equals(method.invoke(e).toString(), text)) {
-					return e;
-				}
-			} catch (IllegalAccessException | InvocationTargetException ex) {
-				log.error("获取枚举值错误!!! ", ex);
-			}
-		}
-		return null;
-	}
-
-
-	/**
-	 * 为不同的枚举获取合适的解析器
-	 *
-	 * @param   ctx
-     *          反序列化上下文
+    /**
+     * 为属性声明的枚举类型创建对应反序列化器。
      *
-	 * @param   property
-     *          property
-	 */
-	@Override
-	public JsonDeserializer<Enum<?>> createContextual(DeserializationContext ctx, BeanProperty property) {
-		Class<?> rawCls = ctx.getContextualType().getRawClass();
-		JacksonEnumDeserializer converter = new JacksonEnumDeserializer();
-		converter.setClazz(rawCls);
-		return converter;
-	}
+     * @param   ctx
+     *          反序列化上下文
+     * @param   property
+     *          当前属性
+     *
+     * @return  绑定枚举类型后的反序列化器
+     */
+    @Override
+    public ValueDeserializer<Enum<?>> createContextual(DeserializationContext ctx, BeanProperty property) {
+        Class<?> rawCls = ctx.getContextualType().getRawClass();
+        JacksonEnumDeserializer converter = new JacksonEnumDeserializer();
+        converter.setClazz(rawCls);
+        return converter;
+    }
 
 }

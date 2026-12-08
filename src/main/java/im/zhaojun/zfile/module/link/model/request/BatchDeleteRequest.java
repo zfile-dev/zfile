@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.link.model.request;
 
+import jakarta.validation.constraints.NotEmpty;
 import lombok.Data;
 
 import java.util.List;
@@ -9,7 +10,8 @@ import java.util.List;
  */
 @Data
 public class BatchDeleteRequest {
-	
-	private List<Integer> ids;
-	
+
+    @NotEmpty(message = "批量删除 ID 不能为空")
+    private List<Integer> ids;
+
 }

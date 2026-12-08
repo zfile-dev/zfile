@@ -40,6 +40,12 @@ public class BatchMoveOrCopyFileRequest {
     @Schema(title = "源文件夹密码, 如果文件夹需要密码才能访问，则支持请求密码", example = "123456")
     private String srcPathPassword;
 
+    @Schema(title = "源文件夹自身密码, 如果被移动/复制的文件夹需要密码才能访问，则支持请求密码", example = "123456")
+    private String sourceFolderPassword;
+
+    @Schema(title = "源文件夹自身密码列表, 与 nameList 一一对应", example = "[\"123456\"]")
+    private List<String> sourceFolderPasswordList;
+
     @Schema(title = "目标文件夹密码, 如果文件夹需要密码才能访问，则支持请求密码", example = "123456")
     private String targetPathPassword;
 

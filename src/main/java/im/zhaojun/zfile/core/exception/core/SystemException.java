@@ -13,9 +13,6 @@ public class SystemException extends RuntimeException {
 
     private static final long serialVersionUID = 8312907182931723379L;
 
-    /**
-     * 错误码
-     */
     private String code;
 
     /**

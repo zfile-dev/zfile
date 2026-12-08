@@ -12,16 +12,16 @@ import lombok.Getter;
 @Getter
 public class MinIOParam extends S3BaseParam {
 
-	@StorageParamItem(name = "服务地址", order = 30, description = "为 minio 的服务地址，非 web 访问地址，需包含协议，如 http://ip:9000")
-	private String endPoint;
+    @StorageParamItem(name = "服务地址", group = StorageParamItem.GROUP_CONNECTION, order = 30, description = "为 minio 的服务地址，非 web 访问地址，需包含协议，如 http://ip:9000")
+    private String endPoint;
 
-	@StorageParamItem(ignoreInput = true, onlyOverwrite = { StorageParamItemAnnoEnum.IGNORE_INPUT })
-	private String endPointScheme;
+    @StorageParamItem(group = StorageParamItem.GROUP_CONNECTION, ignoreInput = true)
+    private String endPointScheme;
 
-	@StorageParamItem(name = "地域", defaultValue = "minio", order = 45)
-	private String region;
+    @StorageParamItem(name = "地域", group = StorageParamItem.GROUP_CONNECTION, defaultValue = "minio", order = 45)
+    private String region;
 
-	@StorageParamItem(description = "为 minio 的服务地址，非 web 访问地址，一般为 http://ip:9000", order = 65, onlyOverwrite = { StorageParamItemAnnoEnum.DESCRIPTION, StorageParamItemAnnoEnum.ORDER })
-	private String domain;
+    @StorageParamItem(group = StorageParamItem.GROUP_PATH, description = "为 minio 的服务地址，非 web 访问地址，一般为 http://ip:9000", order = 65, onlyOverwrite = { StorageParamItemAnnoEnum.DESCRIPTION, StorageParamItemAnnoEnum.ORDER })
+    private String domain;
 
 }

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>返回 ZFile 完成授权</title>
+    <script>
+        let theme;
+        try { theme = localStorage.getItem('vueuse-color-scheme'); } catch {}
+        if (theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) {
+            document.documentElement.classList.add('dark');
+        }
+    </script>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 48px 20px; background: #f3f4f6; color: #1f2937; font: 15px/1.6 system-ui, sans-serif; }
+        main { max-width: 680px; margin: 0 auto; padding: 28px; border-radius: 12px; background: #fff; }
+        h1 { margin: 0 0 12px; font-size: 24px; }
+        textarea { width: 100%; min-height: 120px; margin: 12px 0; padding: 12px; border: 1px solid #dcdfe6; border-radius: 6px; resize: vertical; font: 13px/1.6 monospace; }
+        button { padding: 10px 18px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; font: inherit; }
+        html.dark { color-scheme: dark; }
+        .dark body { background: #141414; color: #e5e7eb; }
+        .dark main { background: #202124; }
+        .dark textarea { background: #292a2e; color: #e5e7eb; border-color: #45474e; }
+        #message { margin-left: 12px; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>返回 ZFile 完成授权</h1>
+    <p>复制下方完整回调地址，粘贴到发起授权的 ZFile 弹窗。</p>
+    <label for="callback">授权回调地址</label>
+    <textarea id="callback" readonly spellcheck="false"></textarea>
+    <button id="copy" type="button">复制回调地址</button><span id="message" role="status"></span>
+</main>
+<script>
+    const input = document.getElementById('callback');
+    input.value = location.href;
+    document.getElementById('copy').addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(input.value);
+            document.getElementById('message').textContent = '回调地址已复制';
+        } catch {
+            input.focus();
+            input.select();
+            document.getElementById('message').textContent = '请按 Ctrl+C / ⌘C 复制';
+        }
+    });
+</script>
+</body>
+</html>

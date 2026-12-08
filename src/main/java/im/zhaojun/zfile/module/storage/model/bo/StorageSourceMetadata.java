@@ -29,6 +29,11 @@ public class StorageSourceMetadata {
     private boolean supportCopyFolder = true;
 
     /**
+     * 是否支持复制文件
+     */
+    private boolean supportCopyFile = true;
+
+    /**
      * 是否支持删除非空文件夹
      */
     private boolean supportDeleteNotEmptyFolder = true;
@@ -37,6 +42,11 @@ public class StorageSourceMetadata {
      * 是否需要在上传文件前创建文件夹
      */
     private boolean needCreateFolderBeforeUpload = true;
+
+    /**
+     * 是否支持断点续传/分片上传
+     */
+    private boolean resumableUpload = true;
 
     public enum UploadType {
 

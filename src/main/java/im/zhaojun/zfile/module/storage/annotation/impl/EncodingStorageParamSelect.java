@@ -16,15 +16,15 @@ import java.util.List;
  */
 public class EncodingStorageParamSelect implements StorageParamSelect {
 
-	@Override
-	public List<StorageSourceParamDef.Options> getOptions(StorageParamItem storageParamItem, IStorageParam targetParam) {
-		List<StorageSourceParamDef.Options> options = new ArrayList<>();
+    @Override
+    public List<StorageSourceParamDef.Options> getOptions(StorageParamItem storageParamItem, IStorageParam targetParam) {
+        List<StorageSourceParamDef.Options> options = new ArrayList<>();
 
-		for (String name : Charset.availableCharsets().keySet()) {
-			StorageSourceParamDef.Options option = new StorageSourceParamDef.Options(name);
-			options.add(option);
-		}
-		return options;
-	}
+        for (String name : Charset.availableCharsets().keySet()) {
+            StorageSourceParamDef.Options option = new StorageSourceParamDef.Options(name);
+            options.add(option);
+        }
+        return options;
+    }
 
 }

@@ -5,21 +5,24 @@ import cn.hutool.cache.impl.LRUCache;
 import cn.hutool.core.net.URLEncodeUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.core.util.URLUtil;
+import lombok.extern.slf4j.Slf4j;
 
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /**
  * 字符串相关工具类
  *
  * @author zhaojun
  */
+@Slf4j
 public class StringUtils extends CharSequenceUtil implements StrPool {
 
     public static final String HTTP = "http";
 
-    public static final String PROTOCOL_MARKER = "://";
+    private static final String PROTOCOL_MARKER = "://";
 
     private static final LRUCache<String, String> CACHE = CacheUtil.newLRUCache(1000);
 
@@ -85,6 +88,55 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
 
 
     /**
+     * 规范化逻辑绝对路径：去除首尾空白，合并连续的 '/'，补齐开头的 '/'，去除末尾的 '/'；
+     * null、空白或只含 '/' 的输入返回根路径 "/"。保存与比较两侧使用同一规则，路径才能直接按字符串比较。
+     * 协议头（如 "http://"）不做保留，输入应为站内逻辑路径而非 URL。
+     *
+     * @param   path
+     *          路径，可为 null
+     *
+     * @return  如 path = '//a//b/', 返回 '/a/b'
+     *          如 path = 'a/b', 返回 '/a/b'
+     *          如 path = '/', '//', '' 或 null, 返回 '/'
+     */
+    public static String normalizeAbsolutePath(String path) {
+        String trimmed = trim(path);
+        if (isBlank(trimmed)) {
+            return SLASH;
+        }
+
+        StringBuilder sb = new StringBuilder(trimmed.length() + 1);
+        sb.append(SLASH_CHAR);
+        for (int i = 0; i < trimmed.length(); i++) {
+            char current = trimmed.charAt(i);
+            if (current == SLASH_CHAR && sb.charAt(sb.length() - 1) == SLASH_CHAR) {
+                continue;
+            }
+            sb.append(current);
+        }
+
+        int length = sb.length();
+        if (length > 1 && sb.charAt(length - 1) == SLASH_CHAR) {
+            sb.setLength(length - 1);
+        }
+        return sb.toString();
+    }
+
+
+    /**
+     * 是否为根路径：null、空白或按 {@link #normalizeAbsolutePath(String)} 规范化后等于 "/" 时返回 true。
+     *
+     * @param   path
+     *          路径，可为 null
+     *
+     * @return  是否为根路径
+     */
+    public static boolean isRootPath(String path) {
+        return SLASH.equals(normalizeAbsolutePath(path));
+    }
+
+
+    /**
      * 去除路径中所有重复的 '/'，如果最开始的协议头前有 / 也一并去除。
      *
      * @param   path
@@ -139,22 +191,6 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
 
 
     /**
-     * 去除路径中所有重复的 '/', 并且去除开头的 '/'
-     *
-     * @param   path
-     *          路径
-     *
-     * @return  如 path = '/folder1//file1/', 返回 'folder1/file1/'
-     *          如 path = '///folder1////file1///', 返回 'folder1/file1/'
-     */
-    public static String removeDuplicateSlashesAndTrimStart(String path) {
-        path = removeDuplicateSlashes(path);
-        path = trimStartSlashes(path);
-        return path;
-    }
-
-
-    /**
      * 去除路径中所有重复的 '/', 并且去除结尾的 '/'
      *
      * @param   path
@@ -171,7 +207,7 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
 
 
     /**
-     * 拼接 URL，并去除重复的分隔符 '/'，并去除开头的 '/', 但不会影响 http:// 和 https:// 这种头部.
+     * 同 {@link #concat(String...)}，并去除结果开头的 '/'。
      *
      * @param   strs
      *          拼接的字符数组
@@ -184,7 +220,7 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
 
 
     /**
-     * 拼接 URL，并去除重复的分隔符 '/'，并去除结尾的 '/', 但不会影响 http:// 和 https:// 这种头部.
+     * 同 {@link #concat(String...)}，并去除结果结尾的 '/'。
      *
      * @param   strs
      *          拼接的字符数组
@@ -197,20 +233,7 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
 
 
     /**
-     * 拼接 URL，并去除重复的分隔符 '/'，并去除开头和结尾的 '/', 但不会影响 http:// 和 https:// 这种头部.
-     *
-     * @param   strs
-     *          拼接的字符数组
-     *
-     * @return  拼接结果
-     */
-    public static String concatTrimSlashes(String... strs) {
-        return trimSlashes(concat(strs));
-    }
-
-
-    /**
-     * 拼接 URL，并去除重复的分隔符 '/'，但不会影响 http:// 和 https:// 这种头部.
+     * 拼接 URL 各段，并去除重复的 '/'，http:// 和 https:// 头部不受影响。
      *
      * @param   strs
      *          拼接的字符数组
@@ -234,7 +257,7 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
 
 
     /**
-     * 拼接 URL，并去除重复的分隔符 '/'，但不会影响 http:// 和 https:// 这种头部.
+     * 同 {@link #concat(String...)}，并可按 {@link #encodeAllIgnoreSlashes(String)} 对拼接结果编码。
      *
      * @param   encodeAllIgnoreSlashes
      *          是否 encode 编码 (忽略 /)
@@ -270,33 +293,9 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
             String path = new URL(originUrl).getFile();
             return concat(replaceHost, path);
         } catch (MalformedURLException e) {
-            e.printStackTrace();
+            log.error("替换 URL Host 失败", e);
         }
         return null;
-    }
-
-
-    /**
-     * 编码 URL，默认使用 UTF-8 编码
-     * URL 的 Fragment URLEncoder
-     * 默认的编码器针对Fragment，定义如下：
-     *
-     * <pre>
-     * fragment    = *( pchar / "/" / "?" )
-     * pchar       = unreserved / pct-encoded / sub-delims / ":" / "@"
-     * unreserved  = ALPHA / DIGIT / "-" / "." / "_" / "~"
-     * sub-delims  = "!" / "$" / "&amp;" / "'" / "(" / ")" / "*" / "+" / "," / ";" / "="
-     * </pre>
-     *
-     * 具体见：https://datatracker.ietf.org/doc/html/rfc3986#section-3.5
-     *
-     * @param   url
-     *          被编码内容
-     *
-     * @return  编码后的字符
-     */
-    public static String encode(String url) {
-        return URLEncodeUtil.encodeFragment(url);
     }
 
 
@@ -378,23 +377,18 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
 
 
     /**
-     * 如果给定字符串不是以suffix结尾的，在尾部补充 suffix
+     * 按行拆分多行配置（黑名单、请求头、规则表达式等），每行去除首尾空白并忽略空白行，
+     * 保存时的校验与运行时匹配因此得到相同的行；Windows 换行留下的 {@code \r} 随首尾空白一并去除。
      *
-     * @param str    字符串
-     * @param suffix 后缀
-     * @return 补充后的字符串
+     * @param   value
+     *          多行文本，可为 null
+     *
+     * @return  非空白的行，value 为 null 或空白时返回空列表
      */
-    public static String addSuffixIfNot(CharSequence str, CharSequence suffix) {
-        if (isEmpty(str) || isEmpty(suffix)) {
-            return str.toString();
-        }
-
-        if (str.toString().endsWith(suffix.toString())) {
-            return str.toString();
-        }
-
-        return str.toString() + suffix;
+    public static List<String> splitLines(String value) {
+        return split(value, LF, true, true);
     }
+
 
     /**
      * 是否包含特定字符，忽略大小写，如果给定两个参数都为{@code null}，返回true
@@ -405,86 +399,9 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
      */
     public static boolean containsIgnoreCase(CharSequence str, CharSequence testStr) {
         if (null == str) {
-            // 如果被监测字符串和
             return null == testStr;
         }
         return StrUtil.indexOfIgnoreCase(str, testStr) > -1;
-    }
-
-
-    /**
-     * 指定范围内查找指定字符
-     *
-     * @param   str
-     *          字符串
-     *
-     * @param   searchChar
-     *          被查找的字符
-     *
-     * @return  位置
-     */
-    public static int indexOf(String str, char searchChar) {
-        if (isEmpty(str)) {
-            return INDEX_NOT_FOUND;
-        }
-        return str.indexOf(searchChar);
-    }
-
-
-    /**
-     * 字符串驼峰转下划线格式
-     *
-     * @param   param
-     *          驼峰格式字符串
-     *
-     * @return  下划线格式字符串
-     */
-    public static String camelToUnderline(String param) {
-        if (isEmpty(param)) {
-            return EMPTY;
-        }
-
-        int len = param.length();
-        StringBuilder sb = new StringBuilder(len);
-        for (int i = 0; i < len; i++) {
-            char c = param.charAt(i);
-            if (Character.isUpperCase(c) && i > 0) {
-                sb.append(UNDERLINE);
-            }
-            sb.append(Character.toLowerCase(c));
-        }
-        return sb.toString();
-    }
-
-
-    /**
-     * 强制给 URL 设置协议
-     *
-     * @param   url
-     *          URL 地址，可以是带协议的，也可以是不带协议的，写会忽略大小写
-     *
-     * @param   schema
-     *          协议，如 http, https, http://, https://
-     *
-     * @return  设置协议后的 URL
-     */
-    public static String setSchema(String url, String schema) {
-        if (StringUtils.isEmpty(url) || StringUtils.isEmpty(schema)) {
-            return url;
-        }
-
-        if (!schema.endsWith("://")) {
-            schema += "://";
-        }
-
-        String lowerUrl = url.toLowerCase();
-        if (lowerUrl.startsWith("http://")) {
-            url = url.substring(7);
-        } else if (lowerUrl.startsWith("https://")) {
-            url = url.substring(8);
-        }
-
-        return schema + url;
     }
 
 }

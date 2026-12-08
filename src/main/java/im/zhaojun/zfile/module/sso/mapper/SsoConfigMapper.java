@@ -24,4 +24,22 @@ public interface SsoConfigMapper extends BaseMapper<SsoConfig> {
 
     int countByProvider(@Param("provider") String provider, @Param("ignoreId") Integer ignoreId);
 
+    /**
+     * 更新 SSO 配置排序值。
+     *
+     * @param   id
+     *          SSO 配置 ID
+     * @param   orderNum
+     *          排序值
+     * @return  更新条数
+     */
+    int updateOrderNum(@Param("id") Integer id, @Param("orderNum") int orderNum);
+
+    /**
+     * 查询新配置应使用的排序值。
+     *
+     * @return  当前最大排序值加一
+     */
+    int selectNextOrderNum();
+
 }

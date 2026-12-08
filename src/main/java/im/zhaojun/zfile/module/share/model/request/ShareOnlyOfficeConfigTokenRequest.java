@@ -6,8 +6,6 @@ import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 /**
- * 获取分享 OnlyOffice 预览配置请求.
- *
  * @author zhaojun
  */
 @Data
@@ -29,7 +27,7 @@ public class ShareOnlyOfficeConfigTokenRequest {
     private String folderPassword;
 
     /**
-     * 处理默认值, 统一路径规则.
+     * 规范化 path：补前导斜杠并去掉重复斜杠。
      */
     public void handleDefaultValue() {
         path = StringUtils.concat(path);

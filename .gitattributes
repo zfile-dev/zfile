@@ -1,0 +1,20 @@
+# 文本文件在仓库和工作区统一使用 LF，避免跨平台产生无意义差异。
+* text=auto eol=lf
+
+# Windows 命令脚本使用系统原生换行。
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 常见二进制文件禁止换行转换。
+*.gif binary
+*.gz binary
+*.ico binary
+*.jar binary
+*.jpeg binary
+*.jpg binary
+*.pdf binary
+*.png binary
+*.zip binary
+
+# 签名覆盖清单依赖原始字节，各平台检出后必须保持 LF 行尾。
+src/test/resources/update-manifest/signed.properties text eol=lf

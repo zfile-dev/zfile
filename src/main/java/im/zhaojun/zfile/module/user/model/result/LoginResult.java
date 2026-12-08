@@ -13,8 +13,19 @@ public class LoginResult implements Serializable {
 
     private boolean admin;
 
+    private String adminLoginRedirect;
+
+    private boolean passwordExpired;
+
     public LoginResult(String tokenValue, boolean isAdmin) {
         this.token = tokenValue;
         this.admin = isAdmin;
     }
+
+    public LoginResult(String tokenValue, boolean isAdmin, String adminLoginRedirect) {
+        this.token = tokenValue;
+        this.admin = isAdmin;
+        this.adminLoginRedirect = adminLoginRedirect;
+    }
+
 }

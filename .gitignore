@@ -37,3 +37,28 @@ build/
 /mvnw
 /mvnw.cmd
 /result/
+/.package/**
+/.package**
+!/.package/
+!/.package/使用说明.md
+!/.package/Windows使用说明.md
+!/.package/script/
+!/.package/script/**
+
+### Claude Code ###
+.ace-tool/
+docs/
+# PGO 采集与 Native 基准使用的只读存储 fixture
+!/scripts/native-benchmark-fixture/**/docs/
+### macOS ###
+.DS_Store
+
+### 本地测试凭据（含真实密钥，切勿提交）###
+src/test/resources/storage-credentials.properties
+
+### 本地 native 构建 / 性能分析产物（二进制、JFR、堆转储、报告，勿提交）###
+.build/
+zfile-artifacts/
+profiling-output/
+
+/.zfile-opensource-output

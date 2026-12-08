@@ -1,186 +1,127 @@
 package im.zhaojun.zfile.module.storage.support;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import cn.hutool.cache.CacheUtil;
+import cn.hutool.cache.impl.LRUCache;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.SystemException;
 import im.zhaojun.zfile.core.exception.status.NotFoundAccessException;
-import im.zhaojun.zfile.core.util.FileUtils;
+import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.core.util.StringUtils;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 
 /**
- * 115 文件和路径 ID 缓存服务.
- * <p>
- * 每个存储源实例持有一个此类的实例，用于隔离不同存储源的缓存。
+ * 115 目录分页与短期目录 ID 缓存
  *
  * @author zhaojun
  */
 @Slf4j
 public class Open115IdCacheService {
 
-    /**
-     * 分页最大每页条数限制
-     */
-    private static final Integer FILE_LIST_LIMIT = 1150;
+    public static final int FILE_LIST_LIMIT = 1150;
 
-    /**
-     * 文件类型: 文件
-     */
-    private static final String FC_FILE = "1";
+    private static final String FILE_LIST_URL = "https://proapi.115.com/open/ufile/files";
 
-    /**
-     * 路径 ID 缓存
-     */
-    private final Map<String, String> pathIdMap = new ConcurrentHashMap<>() {{
-        put("/", "0");
-        put("", "0");
-    }};
+    private final LRUCache<String, String> directories = CacheUtil.newLRUCache(1024, 5 * 60 * 1000L);
 
-    /**
-     * 文件 ID 缓存
-     */
-    private final Map<String, String> fileIdMap = new ConcurrentHashMap<>();
+    private final BiFunction<String, Map<String, Object>, ObjectNode> sendGetRequestWithAuth;
 
-    /**
-     * 发送带认证的 GET 请求的函数.
-     * <p>
-     * 参数1: 请求 URL
-     * 参数2: 请求参数
-     * 返回值: 响应的 JSON 对象
-     */
-    private final BiFunction<String, Map<String, Object>, JSONObject> sendGetRequestWithAuth;
+    private long revision;
 
-    public Open115IdCacheService(BiFunction<String, Map<String, Object>, JSONObject> sendGetRequestWithAuth) {
+    public Open115IdCacheService(BiFunction<String, Map<String, Object>, ObjectNode> sendGetRequestWithAuth) {
         this.sendGetRequestWithAuth = sendGetRequestWithAuth;
     }
 
-    /**
-     * 获取文件 ID，如果缓存中不存在，则会尝试通过 API 获取父目录内容来缓存.
-     *
-     * @param fullPath          文件完整路径
-     * @param throwIfNotFound   如果未找到是否抛出异常
-     * @return                  文件 ID
-     */
-    public String getFileId(String fullPath, boolean throwIfNotFound) {
-        String id = fileIdMap.get(fullPath);
-        if (id != null) {
-            return id;
-        }
+    public synchronized long revision() {
+        return revision;
+    }
 
-        String parentPath = FileUtils.getParentPath(fullPath);
-        if (parentPath == null) {
-            throw new SystemException("无法解析路径 '" + fullPath + "' 的父路径。");
+    /** 目录变更前发出的列表或详情请求可能较晚返回，只缓存当前版本的查询结果。 */
+    public synchronized void rememberLookup(long observed, String path, String id) {
+        if (revision == observed) {
+            putPathId(path, id);
         }
+    }
 
-        cachePathAndFileId(parentPath);
+    public synchronized String cachedDirectory(String path) {
+        String key = StringUtils.trimEndSlashes(path);
+        return StringUtils.isEmpty(key) ? "0" : directories.get(key, false);
+    }
 
-        id = fileIdMap.get(fullPath);
-        if (id == null && throwIfNotFound) {
-            throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
+    public synchronized void putPathId(String path, String id) {
+        directories.put(StringUtils.trimEndSlashes(path), id);
+    }
+
+    public synchronized void invalidateDirectory(String path) {
+        revision++;
+        String key = StringUtils.trimEndSlashes(path);
+        for (String cached : directories.keySet()) {
+            if (cached.equals(key) || cached.startsWith(key + "/")) {
+                directories.remove(cached);
+            }
         }
-        return id;
     }
 
     /**
-     * 获取路径 ID，如果缓存中不存在，则会尝试通过 API 获取父目录内容来缓存.
+     * 分页列出目录的全部直接子项，逐项交给调用方处理。
      *
-     * @param fullPath          文件夹完整路径
-     * @param throwIfNotFound   如果未找到是否抛出异常
-     * @return                  路径 ID
-     */
-    public String getPathId(String fullPath, boolean throwIfNotFound) {
-        String trimEndSlashes = StringUtils.trimEndSlashes(fullPath);
-        String id = pathIdMap.get(trimEndSlashes);
-        if (id != null) {
-            return id;
-        }
-
-        String parentPath = FileUtils.getParentPath(trimEndSlashes);
-        if (parentPath == null) {
-            throw new SystemException("无法解析路径 '" + trimEndSlashes + "' 的父路径。");
-        }
-
-        cachePathAndFileId(parentPath);
-
-        id = pathIdMap.get(trimEndSlashes);
-        if (id == null && throwIfNotFound) {
-            throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
-        }
-        return id;
-    }
-
-    /**
-     * 缓存指定文件夹下的所有文件和子文件夹的 ID.
+     * <p>偏移量按上一页实际返回的条数推进，遇到空页或已读满 count 时结束：115 单页返回的条数可能少于请求的上限，
+     * count 也可能与实际条目数不一致，按固定上限推进会漏项，只按 count 判断结束会在空页上无限请求。
      *
-     * @param folderPath 文件夹路径
+     * @param   pathId
+     *          目录 ID
+     *
+     * @param   itemConsumer
+     *          子项处理逻辑
+     *
+     * @throws  NotFoundAccessException
+     *          115 对无效目录回退返回根目录时
      */
-    private void cachePathAndFileId(String folderPath) {
-        String pathId = getPathId(folderPath, true);
-        List<String> idList = new ArrayList<>();
-
+    public void forEachChild(String pathId, Consumer<JsonNode> itemConsumer) {
         int offset = 0;
-        int count;
-        do {
-            JSONObject jsonObject = sendGetRequestWithAuth.apply("https://proapi.115.com/open/ufile/files", new JSONObject()
-                    .fluentPut("cid", pathId)
-                    .fluentPut("offset", offset)
-                    .fluentPut("limit", FILE_LIST_LIMIT)
-                    .fluentPut("show_dir", 1));
+        while (true) {
+            // https://www.yuque.com/115yun/open/kz9ft9a7s57ep868
+            Map<String, Object> params = new HashMap<>();
+            params.put("cid", pathId);
+            params.put("offset", offset);
+            params.put("limit", FILE_LIST_LIMIT);
+            params.put("show_dir", 1);
+            ObjectNode response = sendGetRequestWithAuth.apply(FILE_LIST_URL, params);
 
-            String cid = jsonObject.getString("cid");
-            if (!Objects.equals(pathId, cid)) {
+            String cid = requireField(response, "cid").asText();
+            if (!Objects.equals(cid, pathId)) {
                 log.warn("请求的路径 ID '{}' 与返回的路径 ID '{}' 不符, 可能是 115 做了兼容处理, 返回了根目录.", pathId, cid);
                 throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
             }
 
-            JSONArray fileList = jsonObject.getJSONArray("data");
-            for (int i = 0; i < fileList.size(); i++) {
-                JSONObject fileItem = fileList.getJSONObject(i);
-
-                String fid = fileItem.getString("fid");
-                String fn = fileItem.getString("fn");
-
-                String fullPath = StringUtils.concat(folderPath, fn);
-                if (Objects.equals(fileItem.getString("fc"), FC_FILE)) {
-                    fileIdMap.put(fullPath, fid);
-                } else {
-                    pathIdMap.put(fullPath, fid);
-                }
-                idList.add(fid);
+            JsonNode page = requireField(response, "data");
+            if (!page.isArray()) {
+                throw new SystemException("115 目录列举响应的 data 不是数组: " + LogSanitizer.summarize(response.toString()));
             }
-
-            count = jsonObject.getInteger("count");
-            offset += FILE_LIST_LIMIT;
-        } while (idList.size() < count);
+            page.forEach(itemConsumer);
+            offset += page.size();
+            if (page.isEmpty() || offset >= requireField(response, "count").asInt()) {
+                return;
+            }
+        }
     }
 
-    public void putFileId(String fullPath, String id) {
-        fileIdMap.put(fullPath, id);
+    private static JsonNode requireField(ObjectNode response, String fieldName) {
+        JsonNode value = response.get(fieldName);
+        if (value == null || value.isNull()) {
+            throw new SystemException("115 目录列举响应缺少 " + fieldName + " 字段: " + LogSanitizer.summarize(response.toString()));
+        }
+        return value;
     }
 
-    public void putPathId(String fullPath, String id) {
-        pathIdMap.put(StringUtils.trimEndSlashes(fullPath), id);
-    }
-
-    public void deleteFileId(String fullPath) {
-        fileIdMap.remove(fullPath);
-    }
-
-    public void deletePathId(String fullPath) {
-        String trimmedPath = StringUtils.trimEndSlashes(fullPath);
-        pathIdMap.remove(trimmedPath);
-
-        pathIdMap.entrySet().removeIf(entry -> entry.getKey().startsWith(trimmedPath));
-        fileIdMap.entrySet().removeIf(entry -> entry.getKey().startsWith(trimmedPath));
-    }
-
-    public String removeFileIdByPath(String fullPath) {
-        return fileIdMap.remove(fullPath);
+    public synchronized void clear() {
+        revision++;
+        directories.clear();
     }
 
 }

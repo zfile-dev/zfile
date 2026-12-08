@@ -8,6 +8,7 @@ import im.zhaojun.zfile.module.storage.annotation.StorageParamItem;
 import im.zhaojun.zfile.module.storage.annotation.StorageParamSelect;
 import im.zhaojun.zfile.module.storage.annotation.StorageParamSelectOption;
 import im.zhaojun.zfile.module.storage.enums.StorageParamItemAnnoEnum;
+import im.zhaojun.zfile.module.storage.extension.StorageParamDefCustomizer;
 import im.zhaojun.zfile.module.storage.model.bo.StorageSourceParamDef;
 import im.zhaojun.zfile.module.storage.model.enums.StorageParamTypeEnum;
 import im.zhaojun.zfile.module.storage.model.param.IStorageParam;
@@ -18,6 +19,7 @@ import org.springframework.aop.support.AopUtils;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * 存储源支持类
@@ -44,24 +46,21 @@ public class StorageSourceSupport {
             clazz = abstractBaseFileService.getClass();
         }
         IStorageParam storageParam = abstractBaseFileService.getParam();
-        // 如果缓存中有, 则直接返回
         if (STORAGE_SOURCE_PARAM_CACHE.containsKey(clazz)) {
             return STORAGE_SOURCE_PARAM_CACHE.get(clazz);
         }
 
         Map<String, StorageSourceParamDef> storageSourceParamDefMap = new HashMap<>();
+        StorageParamDefCustomizer paramDefCustomizer = SpringUtil.getBean(StorageParamDefCustomizer.class);
 
-        // 获取存储源实现类的泛型参数类型
         Class<?> paramClass = ClassUtils.getClassFirstGenericsParam(clazz);
         Field[] fields = ReflectUtil.getFields(paramClass);
 
-        // 已添加的字段列表.
         List<String> useFieldNames = new ArrayList<>();
 
         Map<String, Set<StorageParamItemAnnoEnum>> fieldOverrideMap = new HashMap<>();
 
         for (Field field : fields) {
-            // 获取字段上的注解
             StorageParamItem storageParamItemAnnotation = field.getAnnotation(StorageParamItem.class);
             if (storageParamItemAnnotation == null) {
                 continue;
@@ -78,14 +77,18 @@ public class StorageSourceSupport {
             String name = storageParamItemAnnotation.name();
             String description = storageParamItemAnnotation.description();
             boolean required = storageParamItemAnnotation.required();
-            String defaultValue = PlaceholderUtils.resolvePlaceholdersBySpringProperties(storageParamItemAnnotation.defaultValue());
+            String defaultValue = storageParamItemAnnotation.defaultValue();
+            if (defaultValue.contains("${")) {
+                defaultValue = SpringUtil.getApplicationContext().getEnvironment().resolvePlaceholders(defaultValue);
+            }
             String link = parseAnnotationLinkField(storageParamItemAnnotation);
             String linkName = storageParamItemAnnotation.linkName();
             StorageParamTypeEnum type = storageParamItemAnnotation.type();
             List<StorageSourceParamDef.Options> optionsList = getOptionsList(storageParamItemAnnotation, storageParam);
             boolean optionAllowCreate = storageParamItemAnnotation.optionAllowCreate();
             int order = storageParamItemAnnotation.order();
-            boolean pro = storageParamItemAnnotation.pro();
+            String group = storageParamItemAnnotation.group();
+            String subGroup = storageParamItemAnnotation.subGroup();
             String condition = storageParamItemAnnotation.condition();
             boolean hidden = storageParamItemAnnotation.hidden();
 
@@ -93,60 +96,63 @@ public class StorageSourceSupport {
             if (StringUtils.isEmpty(key)) key = fieldName;
             if (StringUtils.isEmpty(name)) name = key;
 
-            // 如果字段已存在且不是覆盖属性, 则跳过
             if (useFieldNames.contains(fieldName) && !fieldOverrideMap.containsKey(fieldName)) {
                 continue;
             }
 
             Set<StorageParamItemAnnoEnum> fieldOverrideSet = fieldOverrideMap.get(fieldName);
 
-            // 如果默认值不为空, 则该字段则不是必填的
             if (StringUtils.isNotEmpty(defaultValue)) {
                 required = false;
             }
 
             StorageSourceParamDef storageSourceParamDef = storageSourceParamDefMap.getOrDefault(fieldName, new StorageSourceParamDef());
-            boolean fieldOverrideSetIsEmpty = CollectionUtils.isEmpty(fieldOverrideSet);
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.KEY)) {
+            Predicate<StorageParamItemAnnoEnum> writable = item -> CollectionUtils.isEmpty(fieldOverrideSet) || !fieldOverrideSet.contains(item);
+            if (writable.test(StorageParamItemAnnoEnum.KEY)) {
                 storageSourceParamDef.setKey(key);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.NAME)) {
+            if (writable.test(StorageParamItemAnnoEnum.NAME)) {
                 storageSourceParamDef.setName(name);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.DESCRIPTION)) {
+            if (writable.test(StorageParamItemAnnoEnum.DESCRIPTION)) {
                 storageSourceParamDef.setDescription(description);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.REQUIRED)) {
+            if (writable.test(StorageParamItemAnnoEnum.REQUIRED)) {
                 storageSourceParamDef.setRequired(required);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.DEFAULT_VALUE)) {
+            if (writable.test(StorageParamItemAnnoEnum.DEFAULT_VALUE)) {
                 storageSourceParamDef.setDefaultValue(defaultValue);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.LINK)) {
+            if (writable.test(StorageParamItemAnnoEnum.LINK)) {
                 storageSourceParamDef.setLink(link);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.LINK_NAME)) {
+            if (writable.test(StorageParamItemAnnoEnum.LINK_NAME)) {
                 storageSourceParamDef.setLinkName(linkName);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.TYPE)) {
+            if (writable.test(StorageParamItemAnnoEnum.TYPE)) {
                 storageSourceParamDef.setType(type);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.OPTIONS)) {
+            if (writable.test(StorageParamItemAnnoEnum.OPTIONS)) {
                 storageSourceParamDef.setOptions(optionsList);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.OPTION_ALLOW_CREATE)) {
+            if (writable.test(StorageParamItemAnnoEnum.OPTION_ALLOW_CREATE)) {
                 storageSourceParamDef.setOptionAllowCreate(optionAllowCreate);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.ORDER)) {
+            if (writable.test(StorageParamItemAnnoEnum.ORDER)) {
                 storageSourceParamDef.setOrder(order);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.PRO)) {
-                storageSourceParamDef.setPro(pro);
+            if (writable.test(StorageParamItemAnnoEnum.GROUP)) {
+                storageSourceParamDef.setGroup(group);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.CONDITION)) {
+            if (writable.test(StorageParamItemAnnoEnum.SUB_GROUP)) {
+                storageSourceParamDef.setSubGroup(subGroup);
+                storageSourceParamDef.setSubGroupName(StorageParamItem.SUB_GROUP_NAMES.getOrDefault(subGroup, ""));
+            }
+            paramDefCustomizer.customize(field, storageSourceParamDef, writable);
+            if (writable.test(StorageParamItemAnnoEnum.CONDITION)) {
                 storageSourceParamDef.setCondition(condition);
             }
-            if (fieldOverrideSetIsEmpty || !fieldOverrideSet.contains(StorageParamItemAnnoEnum.HIDDEN)) {
+            if (writable.test(StorageParamItemAnnoEnum.HIDDEN)) {
                 storageSourceParamDef.setHidden(hidden);
             }
             storageSourceParamDefMap.put(fieldName, storageSourceParamDef);
@@ -160,11 +166,9 @@ public class StorageSourceSupport {
             }
         }
 
-        // 按照顺序排序
         ArrayList<StorageSourceParamDef> result = new ArrayList<>(storageSourceParamDefMap.values());
         result.sort(Comparator.comparingInt(StorageSourceParamDef::getOrder));
 
-        // 写入到缓存中
         STORAGE_SOURCE_PARAM_CACHE.put(clazz, result);
         return result;
     }
@@ -202,7 +206,7 @@ public class StorageSourceSupport {
     }
 
     /**
-     * 解析注解中的 link 字段, 如果不为空, 且不是 http 或 https 开头, 则认为是相对地址，添加站点域名为开头
+     * 解析注解中的 link 字段: 相对路径补全站点域名前缀, http/https 开头的原样返回
      *
      * @param   storageParamItemAnnotation
      *          存储源参数注解
@@ -211,7 +215,6 @@ public class StorageSourceSupport {
      */
     private static String parseAnnotationLinkField(StorageParamItem storageParamItemAnnotation) {
         String link = storageParamItemAnnotation.link();
-        // 如果不为空，且不是 http 或 https 开头，则添加站点域名开头
         if (StringUtils.isNotEmpty(link) && !link.toLowerCase().startsWith(StringUtils.HTTP)) {
             SystemConfigService systemConfigService = SpringUtil.getBean(SystemConfigService.class);
             String domain = systemConfigService.getAxiosFromDomainOrSetting();

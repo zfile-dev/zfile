@@ -9,6 +9,8 @@
         <result column="storage_source_id" jdbcType="INTEGER" property="storageSourceId"/>
         <result column="root_path" jdbcType="LONGVARCHAR" property="rootPath"/>
         <result column="enable" jdbcType="BIT" property="enable"/>
+        <result column="proxy_limit_speed" jdbcType="INTEGER" property="proxyLimitSpeed"/>
+        <result column="proxy_upload_limit_speed" jdbcType="INTEGER" property="proxyUploadLimitSpeed"/>
         <result column="permissions" jdbcType="VARCHAR" property="permissions"
                 typeHandler="im.zhaojun.zfile.core.config.mybatis.CollectionStrTypeHandler"/>
     </resultMap>
@@ -22,7 +24,10 @@
         <result column="storage_source_id" jdbcType="INTEGER" property="storageSourceId"/>
         <result column="root_path" jdbcType="LONGVARCHAR" property="rootPath"/>
         <result column="enable" jdbcType="BIT" property="enable"/>
+        <result column="proxy_limit_speed" jdbcType="INTEGER" property="proxyLimitSpeed"/>
+        <result column="proxy_upload_limit_speed" jdbcType="INTEGER" property="proxyUploadLimitSpeed"/>
         <result column="storage_source_name" jdbcType="VARCHAR" property="storageSourceName"/>
+        <result column="storage_source_enable" jdbcType="BIT" property="storageSourceEnable"/>
         <result column="storage_source_type" jdbcType="VARCHAR" property="storageSourceType"/>
         <result column="permissions" jdbcType="VARCHAR" property="permissions"
                 typeHandler="im.zhaojun.zfile.core.config.mybatis.CollectionStrTypeHandler"/>
@@ -30,7 +35,7 @@
 
     <sql id="Base_Column_List">
         <!--@mbg.generated-->
-        id, user_id, storage_source_id, root_path, `enable`, permissions
+        id, user_id, storage_source_id, root_path, `enable`, proxy_limit_speed, proxy_upload_limit_speed, permissions
     </sql>
 
     <delete id="deleteByUserId">
@@ -54,8 +59,11 @@
                uss.storage_source_id,
                uss.root_path,
                uss.enable,
+               uss.proxy_limit_speed,
+               uss.proxy_upload_limit_speed,
                ss.name as storage_source_name,
                ss.type as storage_source_type,
+               ss.enable as storage_source_enable,
                uss.permissions
         from
             user_storage_source uss
@@ -65,6 +73,8 @@
             uss.storage_source_id = ss.id
         where
             user_id = #{userId,jdbcType=INTEGER}
+        ORDER BY
+            coalesce(ss.order_num, -1), ss.id desc
     </select>
 
     <select id="getByUserIdAndStorageId" resultMap="BaseResultMap">
@@ -75,6 +85,17 @@
         where user_id = #{userId,jdbcType=INTEGER}
           and storage_source_id = #{storageId,jdbcType=INTEGER}
     </select>
+
+    <update id="updateStoragePermissionById">
+        update user_storage_source
+        set root_path                = #{row.rootPath,jdbcType=LONGVARCHAR},
+            `enable`                 = #{row.enable,jdbcType=BIT},
+            proxy_limit_speed        = #{row.proxyLimitSpeed,jdbcType=INTEGER},
+            proxy_upload_limit_speed = #{row.proxyUploadLimitSpeed,jdbcType=INTEGER},
+            permissions              = #{row.permissions,jdbcType=VARCHAR,
+                                         typeHandler=im.zhaojun.zfile.core.config.mybatis.CollectionStrTypeHandler}
+        where id = #{row.id,jdbcType=INTEGER}
+    </update>
 
     <select id="selectByStorageId" resultMap="BaseResultMap">
         select *
@@ -87,4 +108,12 @@
         from user_storage_source
         where user_id = #{userId,jdbcType=INTEGER}
     </select>
+
+    <select id="countCustomProxyLimitSpeedByStorageId" resultType="long">
+        select count(1)
+        from user_storage_source
+        where storage_source_id = #{storageId,jdbcType=INTEGER}
+          and proxy_limit_speed is not null
+    </select>
+
 </mapper>

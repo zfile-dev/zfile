@@ -1,25 +1,22 @@
 package im.zhaojun.zfile.core.config.jackson;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
-import java.io.IOException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.JsonNode;
 
 /**
- * JSON String 反序列化器, 用于将 JSON 字符串反序列化为 JSON 对象.
+ * 将请求中的任意 JSON 节点 (对象/数组等) 读取为其 JSON 文本, 存入 String 字段.
  *
  * @author zhaojun
  */
-public class JSONStringDeserializer extends JsonDeserializer<String> {
+public class JSONStringDeserializer extends ValueDeserializer<String> {
 
     @Override
-    public String deserialize(JsonParser p, DeserializationContext context) throws IOException {
-        JsonNode node = p.getCodec().readTree(p);
-        ObjectMapper mapper = new ObjectMapper();
-        return mapper.writeValueAsString(node);
+    public String deserialize(JsonParser p, DeserializationContext context) throws JacksonException {
+        JsonNode node = p.readValueAsTree();
+        return node.toString();
     }
 
 }

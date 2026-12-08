@@ -1,8 +1,6 @@
 package im.zhaojun.zfile.module.storage.model.request.base;
 
-import cn.hutool.core.util.StrUtil;
 import im.zhaojun.zfile.core.validation.StringListValue;
-import im.zhaojun.zfile.core.util.StringUtils;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -24,28 +22,16 @@ public class FileListRequest {
     @Schema(title = "请求路径", example = "/")
     private String path;
 
-	@Schema(title = "文件夹密码, 如果文件夹需要密码才能访问，则支持请求密码", example = "123456")
-	private String password;
+    @Schema(title = "文件夹密码, 如果文件夹需要密码才能访问，则支持请求密码", example = "123456")
+    private String password;
 
-	@StringListValue(message = "排序字段参数异常，只能是 name、size、time", vals = {"name", "size", "time"})
-	private String orderBy;
+    @Schema(title = "仅列出当前用户可见的子文件夹")
+    private boolean foldersOnly;
 
-	@StringListValue(message = "排序顺序参数异常，只能是 asc 或 desc", vals = {"asc", "desc"})
-	private String orderDirection;
+    @StringListValue(message = "排序字段参数异常，只能是 name、size、time", vals = {"name", "size", "time"})
+    private String orderBy;
 
-    public void handleDefaultValue() {
-        if (StringUtils.isEmpty(path)) {
-            path = "/";
-        }
-    	if (StringUtils.isEmpty(orderBy)) {
-    		orderBy = "name";
-    	}
-        if (StringUtils.isEmpty(orderDirection)) {
-    		orderDirection = "asc";
-    	}
-
-		// 自动补全路径, 如 a 补全为 /a/
-        path = StringUtils.concat(path);
-    }
+    @StringListValue(message = "排序顺序参数异常，只能是 asc 或 desc", vals = {"asc", "desc"})
+    private String orderDirection;
 
 }

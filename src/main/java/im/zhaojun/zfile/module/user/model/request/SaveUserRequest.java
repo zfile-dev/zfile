@@ -19,11 +19,14 @@ public class SaveUserRequest {
     @Schema(title="昵称")
     private String nickname;
 
+    @Schema(title="邮箱")
+    private String email;
+
+    @Schema(title="邮箱是否已验证")
+    private Boolean emailVerified;
+
     @Schema(title="密码")
     private String password;
-
-    @Schema(title="盐")
-    private String salt;
 
     @Schema(title="用户默认权限", description ="当新增存储源时, 自动授予该用户新存储源的权限.")
     private Set<String> defaultPermissions;
@@ -33,5 +36,8 @@ public class SaveUserRequest {
 
     @Schema(title="是否启用")
     private Boolean enable;
+
+    @Schema(title = "管理员登录后跳转地址", example = "/admin/storage")
+    private String adminLoginRedirect;
 
 }

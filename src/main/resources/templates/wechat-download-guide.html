@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>请在浏览器中打开</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --guide-bg: #f5f8fc;
+            --guide-surface: #fff;
+            --guide-text: #203248;
+            --guide-muted: #536579;
+            --guide-line: #8eacc9;
+            --guide-accent: #925300;
+            --guide-copy: #13733f;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --guide-bg: #20252b;
+                --guide-surface: #303840;
+                --guide-text: #f4f7fa;
+                --guide-muted: #b7c3cf;
+                --guide-line: #93adc8;
+                --guide-accent: #ffd24d;
+                --guide-copy: #237b4c;
+            }
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { height: 100%; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+            background: var(--guide-bg);
+            color: var(--guide-text);
+            -webkit-font-smoothing: antialiased;
+        }
+        #guide { display: none; min-height: 100%; position: relative; padding: 24px; }
+        .arrow {
+            position: absolute; top: 8px; right: 16px; width: 64px; height: 64px;
+        }
+        .arrow svg { width: 100%; height: 100%; }
+        .panel {
+            margin-top: 52px; text-align: center;
+        }
+        .guide-steps { display: block; width: min(236px, 100%); height: auto; margin: 0 auto 16px; }
+        .panel .title { font-size: 19px; font-weight: 600; line-height: 1.5; margin-bottom: 12px; }
+        .panel .title b { color: var(--guide-accent); }
+        .panel .desc { font-size: 14px; color: var(--guide-muted); line-height: 1.7; }
+        .filebox {
+            margin: 28px auto 0; max-width: 520px; background: var(--guide-surface); border-radius: 12px;
+            padding: 16px; text-align: left;
+        }
+        .filebox .label { font-size: 12px; color: var(--guide-muted); margin-bottom: 6px; }
+        .filebox .name { font-size: 15px; word-break: break-all; }
+        .copy {
+            display: inline-block; margin-top: 20px; padding: 11px 26px; border: none;
+            border-radius: 22px; background: var(--guide-copy); color: #fff; font-size: 15px;
+            cursor: pointer; -webkit-tap-highlight-color: transparent;
+        }
+        #downloadLink { width: min(100%, 520px); margin: 16px auto 0; padding: 10px; border: 1px solid var(--guide-line); border-radius: 6px; background: var(--guide-surface); color: var(--guide-text); font: inherit; }
+        #downloadLink:not([hidden]) { display: block; }
+        .copy:active { opacity: .8; }
+        .tip { margin-top: 14px; font-size: 12px; color: var(--guide-muted); min-height: 18px; }
+        #fallback { display: none; min-height: 100%; padding: 40px 24px; text-align: center; color: var(--guide-muted); font-size: 14px; }
+    </style>
+</head>
+<body>
+    <div id="guide" data-url="{{targetUrl}}" data-showname="{{showName}}">
+        <div class="arrow" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" stroke="var(--guide-accent)" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 52 C14 30 40 24 52 12" stroke-width="4" stroke-linecap="round" fill="none"/>
+                <path d="M38 12 L52 12 L52 26" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            </svg>
+        </div>
+        <div class="panel">
+            <svg class="guide-steps" viewBox="0 0 250 102" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <g stroke="var(--guide-line)" stroke-width="2.5" fill="var(--guide-surface)">
+                    <rect x="35" y="5" width="62" height="90" rx="10"/>
+                    <rect x="157" y="5" width="62" height="90" rx="10"/>
+                    <path d="M36 27h60m62 0h60M58 86h16m106 0h16"/>
+                </g>
+                <g fill="var(--guide-accent)">
+                    <rect x="70" y="10" width="22" height="12" rx="6"/>
+                </g>
+                <g fill="var(--guide-surface)">
+                    <circle cx="76" cy="16" r="1.3"/><circle cx="81" cy="16" r="1.3"/><circle cx="86" cy="16" r="1.3"/>
+                </g>
+                <g stroke="var(--guide-line)" stroke-width="2.5">
+                    <path d="M54 39h15l8 8v18H54Zm15 0v8h8"/>
+                    <path d="M110 51h30m-7-7 7 7-7 7" stroke="var(--guide-accent)" stroke-width="3"/>
+                    <rect x="153" y="42" width="70" height="35" rx="7" fill="var(--guide-surface)" stroke="var(--guide-accent)"/>
+                    <circle cx="171" cy="59" r="9" stroke="var(--guide-accent)"/>
+                    <path d="m167 64 2-8 6-2-2 7Z" fill="var(--guide-accent)" stroke="none"/>
+                    <path d="M188 55h22m-22 7h14"/>
+                </g>
+            </svg>
+            <div class="title">请点击右上角 <b>···</b><br>选择 <b>「在浏览器打开」</b></div>
+            <div class="desc">微信内无法直接下载文件<br>在浏览器中打开本页即可自动下载</div>
+            <div class="filebox">
+                <div class="label">待下载文件</div>
+                <div class="name" id="fname"></div>
+            </div>
+            <button class="copy" id="copyBtn" type="button">复制下载链接</button>
+            <textarea id="downloadLink" rows="3" readonly hidden aria-label="下载链接"></textarea>
+            <div class="tip" id="tip" role="status"></div>
+        </div>
+    </div>
+    <div id="fallback">正在跳转下载，请稍候…</div>
+    <script>
+    (function () {
+        var guide = document.getElementById('guide');
+        var rel = guide.getAttribute('data-url');
+        var isWechat = /MicroMessenger/i.test(navigator.userAgent || '');
+
+        if (!isWechat) {
+            // 真实浏览器: 自动跳回原链接触发下载(附加 wxguide=1 规避二次拦截)
+            document.getElementById('fallback').style.display = 'block';
+            var sep = rel.indexOf('?') >= 0 ? '&' : '?';
+            window.location.replace(rel + sep + 'wxguide=1');
+            return;
+        }
+
+        // 微信内: 显示遮罩引导
+        guide.style.display = 'block';
+
+        // 仅直链末段是真文件名; 短链末段是不可读的 key, 隐藏文件框
+        var showName = guide.getAttribute('data-showname') === '1';
+        if (showName) {
+            try {
+                var path = rel.split('?')[0];
+                var seg = path.substring(path.lastIndexOf('/') + 1);
+                var name = decodeURIComponent(seg);
+                if (name) { document.getElementById('fname').textContent = name; }
+            } catch (e) { /* 忽略文件名解析失败 */ }
+        } else {
+            var fb = document.querySelector('.filebox');
+            if (fb) { fb.style.display = 'none'; }
+        }
+
+        // 复制完整下载链接(用当前 origin 拼绝对地址)
+        var absUrl = window.location.origin + rel;
+        document.getElementById('copyBtn').addEventListener('click', function () {
+            var tip = document.getElementById('tip');
+            var input = document.getElementById('downloadLink');
+            var done = function () {
+                input.hidden = true;
+                tip.textContent = '已复制，可粘贴到浏览器打开';
+            };
+            var fallbackCopy = function () {
+                input.value = absUrl;
+                input.hidden = false;
+                input.focus();
+                input.select();
+                try {
+                    if (document.execCommand('copy')) { done(); return; }
+                } catch {}
+                tip.textContent = '请长按上方链接手动复制';
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(absUrl).then(done, fallbackCopy);
+            } else {
+                fallbackCopy();
+            }
+        });
+    })();
+    </script>
+</body>
+</html>

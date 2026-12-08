@@ -1,14 +1,16 @@
 package im.zhaojun.zfile.module.storage.service.impl;
 
 import cn.hutool.crypto.SecureUtil;
-import cn.hutool.http.Header;
-import cn.hutool.http.HttpResponse;
-import cn.hutool.http.HttpUtil;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.util.json.JsonUtil;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.exception.core.SystemException;
-import im.zhaojun.zfile.module.storage.model.bo.RefreshTokenCacheBO;
+import im.zhaojun.zfile.core.net.rest.manager.RestClientHandle;
+import im.zhaojun.zfile.core.net.rest.support.RestClientSupport;
+import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.module.storage.model.dto.RefreshTokenInfoDTO;
 import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
 import im.zhaojun.zfile.module.storage.model.param.DogeCloudParam;
@@ -17,12 +19,13 @@ import im.zhaojun.zfile.module.storage.service.base.RefreshTokenService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.auth.credentials.AwsCredentials;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.regions.Region;
-import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 import java.net.URI;
 
@@ -39,22 +42,21 @@ public class DogeCloudServiceImpl extends AbstractS3BaseFileService<DogeCloudPar
     @Override
     public void init() {
         refreshAccessToken();
-        Region oss = Region.of("automatic");
+        Region region = Region.of("automatic");
         URI endpointOverride = URI.create(param.getEndPoint());
 
-        super.s3ClientNew = S3Client.builder()
-                .overrideConfiguration(getClientConfiguration())
-                .serviceConfiguration(getS3Configuration())
-                .region(oss)
-                .endpointOverride(endpointOverride)
-                .credentialsProvider(this::checkExpiredAndGetAwsCredentials)
-                .build();
+        super.s3ClientNew = buildS3Client(endpointOverride, region, this::checkExpiredAndGetAwsCredentials);
+        super.s3Presigner = buildS3Presigner(endpointOverride, region, this::checkExpiredAndGetAwsCredentials);
+    }
 
-        super.s3Presigner = S3Presigner.builder()
-                .region(oss)
-                .endpointOverride(endpointOverride)
-                .credentialsProvider(this::checkExpiredAndGetAwsCredentials)
-                .build();
+    /**
+     * 多吉云需先用 token 换取 S3 临时凭证，init 时总会刷新并创建 S3 client，因此无法在存储源保存前做连接探测。
+     *
+     * @return  不支持连接探测
+     */
+    @Override
+    public boolean supportsConnectionProbe() {
+        return false;
     }
 
     @Override
@@ -64,62 +66,70 @@ public class DogeCloudServiceImpl extends AbstractS3BaseFileService<DogeCloudPar
 
     @Override
     public void refreshAccessToken() {
-        try {
-            JSONObject jsonObject = new JSONObject();
-            jsonObject.put("channel", "OSS_FULL");
-            jsonObject.put("scopes", param.getOriginBucketName());
+        refreshTokenCache(storageId, this::requestTemporaryCredentials);
+    }
 
-            String apiDomain = "https://api.dogecloud.com";
-            String apiPath = "/auth/tmp_token.json";
+    /**
+     * 用 AccessKey/SecretKey 换取 S3 临时凭证，同时更新 S3 存储空间名称与 Endpoint。
+     *
+     * @return  S3 临时凭证，accessToken 为 accessKeyId，refreshToken 为 secretAccessKey
+     */
+    private RefreshTokenInfoDTO requestTemporaryCredentials() {
+        ObjectNode jsonObject = JsonUtil.createObject();
+        jsonObject.put("channel", "OSS_FULL");
+        jsonObject.put("scopes", param.getOriginBucketName());
 
-            String jsonString = jsonObject.toJSONString();
-            String token = getToken(apiPath, jsonString);
+        String apiDomain = "https://api.dogecloud.com";
+        String apiPath = "/auth/tmp_token.json";
 
-            if (log.isDebugEnabled()) {
-                log.debug("{} 尝试获取 S3 临时密钥, 请求参数: {}", getStorageSimpleInfo(), param);
-            }
+        String jsonString = JsonUtil.toJson(jsonObject);
+        String token = getToken(apiPath, jsonString);
 
-            HttpResponse httpResponse = HttpUtil.createPost(apiDomain + apiPath)
-                    .body(jsonString)
-                    .header(Header.AUTHORIZATION, "TOKEN " + param.getAccessKey() + ":" + token)
-                    .execute();
-
-            String body = httpResponse.body();
-            int responseStatus = httpResponse.getStatus();
-
-            JSONObject resultJsonObject = JSONObject.parseObject(body);
-            if (resultJsonObject.getInteger("code") != 200){
-                log.error("{} 获取 S3 临时密钥失败, 响应头: {}", getStorageSimpleInfo(), body);
-                throw new BizException(resultJsonObject.getString("msg"));
-            }
-
-            if (log.isDebugEnabled()) {
-                log.debug("{} 获取 S3 临时密钥完成. 响应状态码: {}, 响应体: {}", getStorageSimpleInfo(), responseStatus, body);
-            }
-
-            JSONObject data = resultJsonObject.getJSONObject("data");
-            JSONObject credentials = data.getJSONObject("Credentials");
-            String s3AccessKey = credentials.getString("accessKeyId");
-            String s3SecretKey = credentials.getString("secretAccessKey");
-            String s3SessionToken = credentials.getString("sessionToken");
-            Integer expiredAt = data.getInteger("ExpiredAt");
-
-            JSONArray bucketsArray = data.getJSONArray("Buckets");
-            if (bucketsArray == null || bucketsArray.isEmpty()) {
-                throw new SystemException("存储空间名称不存在");
-            }
-            JSONObject buckets = bucketsArray.getJSONObject(0);
-            param.setBucketName(buckets.getString("s3Bucket"));
-            param.setEndPoint(buckets.getString("s3Endpoint"));
-
-            RefreshTokenInfoDTO tokenInfoDTO = RefreshTokenInfoDTO.success(s3AccessKey, s3SecretKey, s3SessionToken, expiredAt);
-            RefreshTokenCacheBO.putRefreshTokenInfo(storageId, RefreshTokenCacheBO.RefreshTokenInfo.success(tokenInfoDTO));
-
-            awsCredentials = AwsSessionCredentials.create(s3AccessKey, s3SecretKey, s3SessionToken);
-        } catch (Exception e) {
-            RefreshTokenCacheBO.putRefreshTokenInfo(storageId, RefreshTokenCacheBO.RefreshTokenInfo.fail("AccessToken 刷新失败: " + e.getMessage()));
-            throw new SystemException("存储源 " + storageId + " 刷新令牌失败, 获取时发生异常.", e);
+        if (log.isDebugEnabled()) {
+            log.debug("{} 尝试获取 S3 临时密钥, 请求参数: {}", getStorageSimpleInfo(), LogSanitizer.sanitize(param.toString()));
         }
+
+        RestClientHandle restClientHandle = RestClientSupport.createHandle();
+        ResponseEntity<String> responseEntity = restClientHandle.getRestClient()
+                .post()
+                .uri(apiDomain + apiPath)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "TOKEN " + param.getAccessKey() + ":" + token)
+                .body(jsonString)
+                .retrieve()
+                .toEntity(String.class);
+
+        String body = responseEntity.getBody();
+        int responseStatus = responseEntity.getStatusCode().value();
+
+        ObjectNode resultJsonObject = JsonUtil.parseObjectNodeRequired(body);
+        if (resultJsonObject.get("code").asInt() != 200){
+            log.error("{} 获取 S3 临时密钥失败, 响应摘要: {}", getStorageSimpleInfo(), LogSanitizer.summarize(body));
+            throw new BizException(ErrorCode.SYSTEM_ERROR, resultJsonObject.get("msg").asText());
+        }
+
+        if (log.isDebugEnabled()) {
+            log.debug("{} 获取 S3 临时密钥完成. 响应状态码: {}, 响应摘要: {}",
+                    getStorageSimpleInfo(), responseStatus, LogSanitizer.summarize(body));
+        }
+
+        JsonNode data = resultJsonObject.get("data");
+        JsonNode credentials = data.get("Credentials");
+        String s3AccessKey = credentials.get("accessKeyId").asText();
+        String s3SecretKey = credentials.get("secretAccessKey").asText();
+        String s3SessionToken = credentials.get("sessionToken").asText();
+        Integer expiredAt = data.get("ExpiredAt").asInt();
+
+        ArrayNode bucketsArray = (ArrayNode) data.get("Buckets");
+        if (bucketsArray == null || bucketsArray.isEmpty()) {
+            throw new SystemException("存储空间名称不存在");
+        }
+        JsonNode buckets = bucketsArray.get(0);
+        param.setBucketName(buckets.get("s3Bucket").asText());
+        param.setEndPoint(buckets.get("s3Endpoint").asText());
+
+        awsCredentials = AwsSessionCredentials.create(s3AccessKey, s3SecretKey, s3SessionToken);
+        return RefreshTokenInfoDTO.success(s3AccessKey, s3SecretKey, s3SessionToken, expiredAt);
     }
 
     private String getToken(String apiPath, String paramsText) {
@@ -131,25 +141,8 @@ public class DogeCloudServiceImpl extends AbstractS3BaseFileService<DogeCloudPar
      * 检查 AccessToken 是否过期，并获取最新的 AwsCredentials。
      */
     private AwsCredentials checkExpiredAndGetAwsCredentials() {
-        RefreshTokenCacheBO.RefreshTokenInfo refreshTokenInfo = RefreshTokenCacheBO.getRefreshTokenInfo(storageId);
-
-        if (refreshTokenInfo == null || refreshTokenInfo.isExpired()) {
-            // 使用双重检查锁定机制，确保同一个 storageId 只会有一个线程在刷新 AccessToken
-            synchronized (("storage-refresh-" + storageId).intern()) {
-                // 双重检查，再次从缓存中获取，确认是否其他线程已经刷新过
-                refreshTokenInfo = RefreshTokenCacheBO.getRefreshTokenInfo(storageId);
-                if (refreshTokenInfo == null || refreshTokenInfo.isExpired()) {
-                    log.info("{} S3 临时密钥未获取或已过期, 尝试刷新.", getStorageSimpleInfo());
-                    refreshAccessToken();
-                    refreshTokenInfo = RefreshTokenCacheBO.getRefreshTokenInfo(storageId);
-                }
-            }
-        }
-
-        if (refreshTokenInfo == null) {
-            throw new SystemException("存储源 " + storageId + " AccessToken 刷新失败: 未找到刷新令牌信息.");
-        }
-
+        // 确保令牌未过期（必要时触发刷新，刷新过程中会更新 awsCredentials 字段）
+        ensureFreshTokenInfo(storageId, getStorageSimpleInfo());
         return awsCredentials;
     }
 

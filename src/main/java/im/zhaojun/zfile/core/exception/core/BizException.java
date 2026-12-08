@@ -6,6 +6,8 @@ import lombok.Getter;
 /**
  * 业务异常，该类异常用户可自行处理，无需记录日志，属于正常业务流程中的异常. 如: 用户名密码错误, 未登录等.
  *
+ * <p>只能由 {@link ErrorCode} 构造，错误码和 HTTP 状态码都取自 ErrorCode，状态码的选择规则见 ErrorCode.
+ *
  * @author zhaojun
  */
 @Getter
@@ -13,89 +15,72 @@ public class BizException extends RuntimeException {
 
     private static final long serialVersionUID = 8312907182931723379L;
 
-    /**
-     * 错误码
-     */
-    private String code;
+    private final String code;
+
+    private final int httpStatus;
 
     /**
-     * 是否打印堆栈信息，业务异常默认不打印堆栈信息，如果需要打印堆栈信息，可以通过子类覆盖该方法修改返回值为 true.
-     */
-    public boolean printExceptionStackTrace() {
-        return false;
-    }
-
-    /**
-     * 构造一个没有错误信息的 <code>SystemException</code>
-     */
-    public BizException() {
-        super();
-    }
-
-    /**
-     * 使用指定的 Throwable 和 Throwable.toString() 作为异常信息来构造 SystemException
+     * 使用 ErrorCode 的错误码、HTTP 状态码和固定文案。
      *
-     * @param cause 错误原因， 通过 Throwable.getCause() 方法可以获取传入的 cause信息
-     */
-    public BizException(Throwable cause) {
-        super(cause);
-    }
-
-    /**
-     * 使用错误信息 message 构造 SystemException
-     *
-     * @param message 错误信息
-     */
-    public BizException(String message) {
-        super(message);
-    }
-
-    /**
-     * 使用错误码和错误信息构造 SystemException
-     *
-     * @param code    错误码
-     * @param message 错误信息
-     */
-    public BizException(String code, String message) {
-        super(message);
-        this.code = code;
-    }
-
-    /**
-     * 使用错误信息和 Throwable 构造 SystemException
-     *
-     * @param message 错误信息
-     * @param cause   错误原因
-     */
-    public BizException(String message, Throwable cause) {
-        super(message, cause);
-    }
-
-    /**
-     * @param code    错误码
-     * @param message 错误信息
-     * @param cause   错误原因
-     */
-    public BizException(String code, String message, Throwable cause) {
-        super(message, cause);
-        this.code = code;
-    }
-
-    /**
-     * @param errorCode ErrorCode
+     * @param   errorCode
+     *          错误码枚举
      */
     public BizException(ErrorCode errorCode) {
-        super(errorCode.getMessage());
-        this.code = errorCode.getCode();
+        this(errorCode, errorCode.getMessage(), null);
     }
 
     /**
-     * @param errorCode ErrorCode
-     * @param cause     错误原因
+     * 使用 ErrorCode 的错误码、HTTP 状态码和固定文案，并保留原始异常。
+     *
+     * @param   errorCode
+     *          错误码枚举
+     * @param   cause
+     *          错误原因
      */
     public BizException(ErrorCode errorCode, Throwable cause) {
-        super(errorCode.getMessage(), cause);
+        this(errorCode, errorCode.getMessage(), cause);
+    }
+
+    /**
+     * 使用 ErrorCode 的错误码和 HTTP 状态码，但用动态消息覆盖 ErrorCode 的固定文案。
+     *
+     * @param   errorCode
+     *          错误码枚举（提供 code 和 httpStatus）
+     * @param   message
+     *          动态错误信息（覆盖 errorCode.message）
+     */
+    public BizException(ErrorCode errorCode, String message) {
+        this(errorCode, message, null);
+    }
+
+    /**
+     * 使用 ErrorCode 的错误码和 HTTP 状态码，以动态消息覆盖固定文案，并保留原始异常。
+     *
+     * @param   errorCode
+     *          错误码枚举（提供 code 和 httpStatus）
+     * @param   message
+     *          动态错误信息（覆盖 errorCode.message）
+     * @param   cause
+     *          错误原因
+     */
+    public BizException(ErrorCode errorCode, String message, Throwable cause) {
+        super(message, cause);
         this.code = errorCode.getCode();
+        this.httpStatus = errorCode.getHttpStatus();
+    }
+
+    /**
+     * 为业务异常补充上下文后重新抛出，保留原异常的错误码和 HTTP 状态码。
+     *
+     * @param   cause
+     *          原业务异常
+     * @param   message
+     *          包含上下文的错误信息
+     */
+    public BizException(BizException cause, String message) {
+        super(message, cause);
+        this.code = cause.getCode();
+        this.httpStatus = cause.getHttpStatus();
     }
 
 }

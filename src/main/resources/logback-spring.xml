@@ -9,11 +9,11 @@
 
     <statusListener class="ch.qos.logback.core.status.NopStatusListener" />
 
-    <conversionRule conversionWord="clr" converterClass="org.springframework.boot.logging.logback.ColorConverter"/>
+    <conversionRule conversionWord="clr" class="org.springframework.boot.logging.logback.ColorConverter"/>
     <conversionRule conversionWord="wex"
-                    converterClass="org.springframework.boot.logging.logback.WhitespaceThrowableProxyConverter"/>
+                    class="org.springframework.boot.logging.logback.WhitespaceThrowableProxyConverter"/>
     <conversionRule conversionWord="wEx"
-                    converterClass="org.springframework.boot.logging.logback.ExtendedWhitespaceThrowableProxyConverter"/>
+                    class="org.springframework.boot.logging.logback.ExtendedWhitespaceThrowableProxyConverter"/>
 
     <property resource="application.properties"/>
 
@@ -21,8 +21,6 @@
     <property name="maxFileSize" value="10MB"/>
     <!-- 最大保存时间（天） -->
     <property name="maxHistory" value="15"/>
-    <!-- DEBUG 日志最大保存时间（天） -->
-    <property name="debugMaxHistory" value="3"/>
     <!-- 日志文件 pattern -->
     <property name="log-file-pattern" value="%d{${LOG_DATEFORMAT_PATTERN:-yyyy-MM-dd HH:mm:ss.SSS}} ${LOG_LEVEL_PATTERN:-%5p} ${PID:- } --- [%36.36X{traceId}] [%10.10X{user}] [%15.15X{ip}] [%t] %-40.40logger{39} : %m%n${LOG_EXCEPTION_CONVERSION_WORD:-%wEx}"/>
 
@@ -46,38 +44,16 @@
         </filter>
     </appender>
 
-    <!-- 只记录 debug 日志，每天滚动一次，最多保留 ${debugMaxHistory} 天，文件最大 ${maxFileSize}，总文件最大 1GB -->
-    <appender name="debug_file" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <!-- 指定日志文件的名称 -->
-        <file>${LOG_HOME}/${appName}-debug.log</file>
-
-        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${LOG_HOME}/%d{yyyy-MM-dd}/${appName}-debug-%d{yyyy-MM-dd}-%i.gz</fileNamePattern>
-            <MaxHistory>${debugMaxHistory}</MaxHistory>
-            <totalSizeCap>1GB</totalSizeCap>
-            <maxFileSize>${maxFileSize}</maxFileSize>
-        </rollingPolicy>
-
-        <encoder>
-            <pattern>${log-file-pattern}</pattern>
-        </encoder>
-
-        <filter class="ch.qos.logback.classic.filter.LevelFilter">
-            <level>DEBUG</level>
-            <onMatch>ACCEPT</onMatch>
-            <onMismatch>DENY</onMismatch>
-        </filter>
-    </appender>
-
-    <!-- 记录 info 日志及以上级别的日志，每天滚动一次，最多保留 ${maxHistory} 天，文件最大 ${maxFileSize} -->
-    <appender name="info_file" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <!-- 主日志文件，记录 DEBUG 及以上级别的日志，每天滚动一次，最多保留 ${maxHistory} 天，文件最大 ${maxFileSize} -->
+    <appender name="main_file" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <!-- 指定日志文件的名称 -->
         <file>${LOG_HOME}/${appName}.log</file>
 
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${LOG_HOME}/%d{yyyy-MM-dd}/${appName}-info-%d{yyyy-MM-dd}-%i.gz</fileNamePattern>
+            <fileNamePattern>${LOG_HOME}/%d{yyyy-MM-dd}/${appName}-%d{yyyy-MM-dd}-%i.gz</fileNamePattern>
             <MaxHistory>${maxHistory}</MaxHistory>
             <maxFileSize>${maxFileSize}</maxFileSize>
+            <totalSizeCap>1GB</totalSizeCap>
         </rollingPolicy>
 
         <encoder>
@@ -85,29 +61,7 @@
         </encoder>
 
         <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
-            <level>INFO</level>
-        </filter>
-    </appender>
-
-    <!-- 只记录 warn 日志，每天滚动一次，最多保留 ${maxHistory} 天，文件最大 ${maxFileSize} -->
-    <appender name="warn_file" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <!-- 指定日志文件的名称 -->
-        <file>${LOG_HOME}/${appName}-warn.log</file>
-
-        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${LOG_HOME}/%d{yyyy-MM-dd}/${appName}-warn-%d{yyyy-MM-dd}-%i.gz</fileNamePattern>
-            <MaxHistory>${maxHistory}</MaxHistory>
-            <maxFileSize>${maxFileSize}</maxFileSize>
-        </rollingPolicy>
-
-        <encoder>
-            <pattern>${log-file-pattern}</pattern>
-        </encoder>
-
-        <filter class="ch.qos.logback.classic.filter.LevelFilter">
-            <level>WARN</level>
-            <onMatch>ACCEPT</onMatch>
-            <onMismatch>DENY</onMismatch>
+            <level>DEBUG</level>
         </filter>
     </appender>
 
@@ -120,6 +74,7 @@
             <fileNamePattern>${LOG_HOME}/%d{yyyy-MM-dd}/${appName}-error-%d{yyyy-MM-dd}-%i.gz</fileNamePattern>
             <MaxHistory>${maxHistory}</MaxHistory>
             <maxFileSize>${maxFileSize}</maxFileSize>
+            <totalSizeCap>1GB</totalSizeCap>
         </rollingPolicy>
 
         <encoder>
@@ -136,8 +91,7 @@
     <!-- 控制台输出日志级别 -->
     <root level="info">
         <appender-ref ref="console"/>
-        <appender-ref ref="info_file"/>
-        <appender-ref ref="warn_file"/>
+        <appender-ref ref="main_file"/>
         <appender-ref ref="error_file"/>
     </root>
 
@@ -150,15 +104,24 @@
          true： 表示当前logger的appender-ref和rootLogger的appender-ref都有效
      -->
 
-    <!-- 指定 ZFile 输出的日志到文件中 -->
-    <logger name="im.zhaojun.zfile" level="DEBUG" additivity="true">
-        <appender-ref ref="debug_file"/>
-    </logger>
+    <!-- 默认不强制 DEBUG，避免生产环境日志 IO 成为瓶颈；需要调试时可通过 zfile.log.level=DEBUG 打开 -->
+    <logger name="im.zhaojun.zfile" level="${zfile.log.level:-INFO}" additivity="true"/>
 
     <logger name="springfox" level="info" />
     <logger name="org.springframework" level="info" />
     <logger name="com.zaxxer" level="info" />
 
+    <!-- 避免 milton 因客户端主动断开打印 warn 级别日志  -->
+    <logger name="io.milton.http.entity.GetableResourceEntity" level="error" />
+    <logger name="io.milton" level="warn" />
+
     <logger name="com.github.sardine.impl.io.HttpMethodReleaseInputStream" level="error" />
+
+    <!-- smbj 以 info 级别记录每次连接、登录，服务器断开空闲连接时还会附带异常堆栈；断开后由 ZFile 在下次请求时重建连接 -->
+    <logger name="com.hierynomus" level="warn" />
+    <!-- 服务器关闭连接（如 Windows 默认空闲 15 分钟断开、重启 Server 服务）时，smbj 清理会话和共享失败会记 ERROR / WARN；
+         这些只是清理旧连接的结果，请求失败会以异常返回给 ZFile -->
+    <logger name="com.hierynomus.smbj.session.Session" level="off" />
+    <logger name="com.hierynomus.smbj.connection.Connection" level="off" />
 
 </configuration>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="im.zhaojun.zfile.module.registration.mapper.RegistrationInviteCodeMapper">
+    <update id="consume">
+        update registration_invite_code
+        set used_count = used_count + 1, last_used_at = #{now}
+        where id = #{id}
+          and revoked = false
+          and exists (
+            select 1 from registration_invite_batch b
+            where b.id = registration_invite_code.batch_id
+              and b.enabled = true
+              and (b.expires_at is null or b.expires_at &gt; #{now})
+              and registration_invite_code.used_count &lt; b.max_uses_per_code
+          )
+    </update>
+</mapper>

@@ -7,6 +7,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * OnlyOffice 回调参数，可参考：<a href="https://api.onlyoffice.com/zh-CN/docs/docs-api/usage-api/callback-handler/">OnlyOffice Callback Handler</a>
+ */
 @Data
 public class OnlyOfficeCallback {
 
@@ -16,13 +19,7 @@ public class OnlyOfficeCallback {
     private String key;
 
     /**
-     * 定义文档的状态。 可以有以下值：
-     * 1 - 正在编辑文档，
-     * 2 - 文档已准备好保存，
-     * 3 - 发生文档保存错误，
-     * 4 - 文档已关闭，没有任何更改，
-     * 6 - 正在编辑文档，但保存了当前文档状态，
-     * 7 - 强制保存文档时发生错误。
+     * 定义文档的状态，取值见 {@link OnlyOfficeCallbackStatus}。
      */
     private int status;
 
@@ -44,11 +41,7 @@ public class OnlyOfficeCallback {
     private List<String> users;
 
     /**
-     * 定义当用户对文档执行操作时接收到的对象。type 字段值可以具有以下值：
-     * 0 - 用户断开与文档共同编辑的连接，
-     * 1 - 新用户连接到文档共同编辑，
-     * 2 - 用户单击 强制保存按钮。
-     * userid 字段值是用户标识符。
+     * 协同编辑中的用户操作列表，操作类型见 {@link Action#type}，userid 为用户标识。
      */
     private List<Action> actions;
 
@@ -73,20 +66,28 @@ public class OnlyOfficeCallback {
      */
     private String filetype;
 
-    // Inner class for actions
+    /**
+     * 协同编辑轨迹包 changes.zip 的下载地址，仅在 status 为 2 或 6 时提供。
+     */
+    private String changesurl;
+
+    /**
+     * 定义强制保存的发起类型。
+     * <p>
+     * 仅当 status 值等于 6 时存在：0 - 命令服务发起，1 - 每次保存到缓存时发起，2 - 用户点击强制保存按钮发起。
+     */
+    private Integer forcesavetype;
+
     @Data
     public static class Action {
 
         /**
-         * 定义当用户对文档执行操作时接收到的对象。type 字段值可以具有以下值：
-         * 0 - 用户断开与文档共同编辑的连接，
-         * 1 - 新用户连接到文档共同编辑，
-         * 2 - 用户单击 强制保存按钮。
-         * userid 字段值是用户标识符。
+         * 用户操作类型：0 为断开连接，1 为加入协同编辑，2 为点击强制保存。
          */
         private int type;
 
         private String userid;
 
     }
+
 }

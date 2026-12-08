@@ -20,27 +20,27 @@ import org.springframework.context.annotation.Configuration;
 public class Knife4jConfiguration {
 
     @Bean
-    public GroupedOpenApi groupedOpenApi() {
+    public GroupedOpenApi frontGroupedOpenApi() {
         String groupName = "前台功能";
         return GroupedOpenApi.builder()
                 .group(groupName)
                 .packagesToScan("im.zhaojun.zfile.module")
-                .pathsToExclude("/admin/**")
+                .pathsToExclude("/api/admin/**")
                 .build();
     }
 
     @Bean
-    public GroupedOpenApi groupedOpenApi2() {
+    public GroupedOpenApi adminGroupedOpenApi() {
         String groupName = "管理员功能";
         return GroupedOpenApi.builder()
                 .group(groupName)
                 .packagesToScan("im.zhaojun.zfile.module")
-                .pathsToMatch("/admin/**")
-                .addOperationCustomizer(globalOperationCustomizer())
+                .pathsToMatch("/api/admin/**")
+                .addOperationCustomizer(adminTokenHeaderCustomizer())
                 .build();
     }
 
-    public OperationCustomizer globalOperationCustomizer() {
+    private OperationCustomizer adminTokenHeaderCustomizer() {
         return (operation, handlerMethod) -> {
             operation.addParametersItem(new HeaderParameter()
                     .name("zfile-token")
@@ -67,7 +67,7 @@ public class Knife4jConfiguration {
                         .version("1.0")
                         .license(new License()
                                 .name("Apache 2.0")
-                                .url("http://doc.xiaominfo.com")));
+                                .url("https://www.apache.org/licenses/LICENSE-2.0")));
     }
 
 }

@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.share.model.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -25,6 +26,10 @@ public class ShareLink implements Serializable {
     @Schema(title = "分享链接 key")
     @TableField(value = "share_key")
     private String shareKey;
+
+    @JsonIgnore
+    @TableField(value = "demo_slot", select = false)
+    private String demoSlot;
 
     @Schema(title = "分享密码")
     @TableField(value = "`password`")
@@ -66,7 +71,24 @@ public class ShareLink implements Serializable {
     @TableField(value = "access_count")
     private Integer accessCount;
 
-    @Schema(title = "是否已过期")
-    @TableField(exist = false)
-    private Boolean expired;
+    @Schema(title = "是否忽略文件夹密码")
+    @TableField(value = "ignore_folder_password")
+    private Boolean ignoreFolderPassword;
+
+    @Schema(title = "是否允许预览文件内容")
+    @TableField(value = "allow_preview")
+    private Boolean allowPreview;
+
+    @Schema(title = "是否显示下载入口")
+    @TableField(value = "allow_download")
+    private Boolean allowDownload;
+
+    @Schema(title = "是否显示批量下载入口")
+    @TableField(value = "allow_batch_download")
+    private Boolean allowBatchDownload;
+
+    @Schema(title = "是否显示打包下载入口")
+    @TableField(value = "allow_package_download")
+    private Boolean allowPackageDownload;
+
 }

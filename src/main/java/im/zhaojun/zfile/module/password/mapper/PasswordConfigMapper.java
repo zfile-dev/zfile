@@ -27,7 +27,7 @@ public interface PasswordConfigMapper extends BaseMapper<PasswordConfig> {
 
 
     /**
-     * 根据存储源 ID 删除要密码规则配置
+     * 根据存储源 ID 删除密码规则配置
      *
      * @param   storageId
      *          存储源 ID

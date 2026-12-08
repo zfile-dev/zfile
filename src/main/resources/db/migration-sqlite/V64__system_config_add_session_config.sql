@@ -1,0 +1,2 @@
+INSERT INTO system_config (name, value, title) VALUES ('sessionExpireOptions', '[0, 60, 1440, 10080, 43200, -1]', '会话有效期可选项');
+INSERT INTO system_config (name, value, title) VALUES ('sessionExpireDefault', '10080', '默认会话有效期');

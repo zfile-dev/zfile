@@ -25,7 +25,7 @@ public interface StorageSourceConfigMapper extends BaseMapper<StorageSourceConfi
      * @return  存储源拓展配置列表
      */
     List<StorageSourceConfig> findByStorageIdOrderById(@Param("storageId") Integer storageId);
-    
+
 
     /**
      * 根据存储源 ID 删除存储源拓展配置
@@ -39,13 +39,19 @@ public interface StorageSourceConfigMapper extends BaseMapper<StorageSourceConfi
 
 
     /**
-     * 批量插入存储源拓展配置
+     * 更新存储源指定参数的值
      *
-     * @param   list
-     *          存储源拓展配置列表
+     * @param   storageId
+     *          存储源 ID
      *
-     * @return  插入记录数
+     * @param   name
+     *          参数名
+     *
+     * @param   value
+     *          参数值
+     *
+     * @return  更新记录数
      */
-    int insertList(@Param("list") List<StorageSourceConfig> list);
+    int updateValueByStorageIdAndName(@Param("storageId") Integer storageId, @Param("name") String name, @Param("value") String value);
 
 }

@@ -10,8 +10,17 @@ public interface UserMapper extends BaseMapper<User> {
 
     Integer findIdByUsername(@Param("username") String username);
 
+    /**
+     * 根据已验证邮箱查询用户 ID。
+     *
+     * @param   email
+     *          标准化邮箱
+     * @return  用户 ID
+     */
+    Integer findIdByVerifiedEmail(@Param("email") String email);
+
     int countByUsername(@Param("username") String username, @Param("ignoreId") Integer ignoreId);
 
-    int updateUserNameAndPwdById(@Param("id") Integer id, @Param("username") String username, @Param("password") String password);
+    int countByEmail(@Param("email") String email, @Param("ignoreId") Integer ignoreId);
 
 }
