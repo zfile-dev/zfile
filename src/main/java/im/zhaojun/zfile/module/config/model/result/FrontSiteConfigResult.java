@@ -163,6 +163,9 @@ public class FrontSiteConfigResult {
     @Schema(title = "每次加载更多文件数", example = "50")
     private Integer loadMoreSize;
 
+    @Schema(title = "滚动到底部自动加载", example = "false")
+    private Boolean autoLoadMore;
+
     @Schema(title = "默认排序字段", example = "name")
     private String defaultSortField;
 
@@ -187,7 +190,7 @@ public class FrontSiteConfigResult {
     @Schema(title = "前台页头布局", description = "dual：双层导航；single：单行导航", example = "dual")
     private HeaderLayoutEnum headerLayout;
 
-    @Schema(title = "短链过期时间设置", example = "[{value: 1, unit: \"day\"}, {value: 1, unit: \"week\"}, {value: 1, unit: \"month\"}, {value: 1, unit: \"year\"}]")
+    @Schema(title = "短链过期时间设置", example = LinkExpireDTO.OPTIONS_EXAMPLE)
     private List<LinkExpireDTO> linkExpireTimes;
 
     @Schema(title = "分享有效期可选项(分钟)", description = "-1 表示永久，-2 表示自定义日期，正数为分钟时长", example = "[-1, 10080, 43200, -2]")
