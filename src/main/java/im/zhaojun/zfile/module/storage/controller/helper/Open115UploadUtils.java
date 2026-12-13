@@ -16,6 +16,7 @@ import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
 import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.SdkHttpRequest;
+import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
@@ -73,12 +74,17 @@ public class Open115UploadUtils {
     private AccountBudget budget;
 
     public Open115UploadUtils(Open115ApiClient api) {
-        this(api, endpoint -> S3Client.builder().endpointOverride(endpoint));
+        this(api, Open115UploadUtils::ossClientBuilder);
     }
 
     Open115UploadUtils(Open115ApiClient api, Function<URI, S3ClientBuilder> clientBuilder) {
         this.api = api;
         this.clientBuilder = clientBuilder;
+    }
+
+    static S3ClientBuilder ossClientBuilder(URI endpoint) {
+        // 显式指定同步 HTTP 实现，避免依赖 SDK 的服务发现。
+        return S3Client.builder().endpointOverride(endpoint).httpClientBuilder(ApacheHttpClient.builder());
     }
 
     /**
