@@ -232,17 +232,31 @@ public class UserService {
         if (saveUserRequest.getId() == null) {
             userLicensePolicy.checkCanCreateUser();
         }
-        PasswordPolicyService.PreparedPassword prepared = null;
-        if (StringUtils.isNotBlank(saveUserRequest.getPassword())) {
-            userCommandService.requirePasswordSettable(saveUserRequest.getId());
-            User current = saveUserRequest.getId() == null ? null : userMapper.selectById(saveUserRequest.getId());
-            prepared = passwordPolicyService.prepare(current == null ? new User() : current, saveUserRequest.getPassword());
-        }
+        PasswordPolicyService.PreparedPassword prepared = preparePasswordIfPresent(
+                saveUserRequest.getId(), saveUserRequest.getPassword());
         User saved = userCommandService.saveOrUpdate(saveUserRequest, prepared);
         if (prepared != null && saveUserRequest.getId() != null) {
             userSessionService.logoutAfterPasswordChange(saveUserRequest.getId());
         }
         return saved;
+    }
+
+    public User patchUser(Integer userId, PatchUserRequest patch) {
+        PasswordPolicyService.PreparedPassword prepared = preparePasswordIfPresent(userId, patch.getPassword());
+        User saved = userCommandService.patchUser(userId, patch, prepared);
+        if (prepared != null) {
+            userSessionService.logoutAfterPasswordChange(userId);
+        }
+        return saved;
+    }
+
+    private PasswordPolicyService.PreparedPassword preparePasswordIfPresent(Integer userId, String rawPassword) {
+        if (StringUtils.isBlank(rawPassword)) {
+            return null;
+        }
+        userCommandService.requirePasswordSettable(userId);
+        User current = userId == null ? null : userMapper.selectById(userId);
+        return passwordPolicyService.prepare(current == null ? new User() : current, rawPassword);
     }
 
 

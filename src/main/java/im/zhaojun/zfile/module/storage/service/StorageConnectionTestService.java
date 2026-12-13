@@ -70,9 +70,9 @@ public class StorageConnectionTestService {
             return TestStorageConnectionResult.ok(System.currentTimeMillis() - start);
         } catch (Exception e) {
             long cost = System.currentTimeMillis() - start;
-            String reason = ExceptionMessageUtils.rootCauseSummary(e);
-            log.warn("存储源连接测试失败, type: {}, reason: {}", type, reason);
-            return TestStorageConnectionResult.fail(reason, cost);
+            var result = TestStorageConnectionResult.fail(ExceptionMessageUtils.rootCauseSummary(e), cost);
+            log.warn("存储源连接测试失败, type: {}, reason: {}", type, result.getMessage());
+            return result;
         }
     }
 

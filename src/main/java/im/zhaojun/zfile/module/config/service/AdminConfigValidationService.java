@@ -11,6 +11,7 @@ import im.zhaojun.zfile.module.config.model.request.UpdateSessionConfigRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateShareConfigRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateSecuritySettingRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateUploadSettingRequest;
+import im.zhaojun.zfile.module.link.model.entity.ShortLink;
 import im.zhaojun.zfile.module.storage.constant.ReservedStorageKeywords;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
 import im.zhaojun.zfile.module.storage.model.result.TusStorageStatusResult;
@@ -161,6 +162,11 @@ public class AdminConfigValidationService {
      *          当前 HTTP 请求，用于验证候选客户端 IP 配置
      */
     public void validateAccessSetting(UpdateAccessSettingRequest settingRequest, HttpServletRequest httpRequest) {
+        validateAccessBlocklists(settingRequest);
+        validateClientIpSetting(settingRequest, httpRequest);
+    }
+
+    public void validateAccessBlocklists(UpdateAccessSettingRequest settingRequest) {
         List<String> ipRules = StringUtils.splitLines(settingRequest.getAccessIpBlocklist());
         if (ipRules.size() > ACCESS_RULE_LIMIT) {
             throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "访问 IP 黑名单数量不能超过 " + ACCESS_RULE_LIMIT + " 条");
@@ -180,7 +186,9 @@ public class AdminConfigValidationService {
                 throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "访问 UA 黑名单单条长度不能超过 " + ACCESS_UA_RULE_MAX_LENGTH + " 个字符");
             }
         }
+    }
 
+    public void validateClientIpSetting(UpdateAccessSettingRequest settingRequest, HttpServletRequest httpRequest) {
         List<String> clientIpHeaders = validateClientIpHeaders(
                 ClientIpUtils.normalizeConfiguredHeaders(settingRequest.getCustomClientIpHeaders()));
         List<String> trustedProxyRules = validateTrustedProxyRules(settingRequest.getTrustedProxyCidrs());
@@ -200,12 +208,20 @@ public class AdminConfigValidationService {
     }
 
     /**
-     * 校验直链设置请求中的直链前缀，确保不与系统保留路径或已有存储源别名冲突。
+     * 校验本次提交的短链有效期选项和直链前缀。
      *
      * @param   request
      *          直链设置请求
      */
     public void validateLinkSetting(UpdateLinkSettingRequest request) {
+        if (request.getLinkExpireTimes() != null) {
+            for (var option : request.getLinkExpireTimes()) {
+                Long seconds = option == null ? null : option.getSeconds();
+                if (seconds == null || (seconds <= 0 && !ShortLink.PERMANENT_EXPIRE_TIME.equals(seconds))) {
+                    throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "短链有效期 seconds 必须为正数或 -1（永久）");
+                }
+            }
+        }
         // 校验直链前缀长度和格式是否合规
         String prefix = request.getDirectLinkPrefix();
         if (prefix == null) {

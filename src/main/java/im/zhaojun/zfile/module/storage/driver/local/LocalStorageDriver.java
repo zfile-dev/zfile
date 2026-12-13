@@ -18,6 +18,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -106,6 +107,33 @@ public class LocalStorageDriver implements StorageBrowser, StorageContentWriter 
         }
         try (output) {
             content.transferTo(output);
+        }
+    }
+
+    public void transferIfAbsent(StoragePath source, StoragePath target, boolean copy) {
+        var from = file(source).toPath();
+        var to = file(target).toPath();
+        try {
+            if (!copy) {
+                Files.move(from, to);
+            } else if (Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) {
+                if (to.toFile().getCanonicalFile().toPath().startsWith(from.toRealPath())) {
+                    throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "不能将目录复制到自身或其子目录");
+                }
+                try (var paths = Files.walk(from)) {
+                    var iterator = paths.iterator();
+                    while (iterator.hasNext()) {
+                        var path = iterator.next();
+                        Files.copy(path, to.resolve(from.relativize(path)), LinkOption.NOFOLLOW_LINKS);
+                    }
+                }
+            } else {
+                Files.copy(from, to, LinkOption.NOFOLLOW_LINKS);
+            }
+        } catch (FileAlreadyExistsException e) {
+            throw new BizException(ErrorCode.BIZ_FILE_ALREADY_EXIST, e);
+        } catch (IOException e) {
+            throw new BizException(ErrorCode.SYSTEM_ERROR, "本地文件操作失败", e);
         }
     }
 

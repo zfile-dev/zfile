@@ -7,6 +7,10 @@ package im.zhaojun.zfile.module.config.constant;
  */
 public class SystemConfigConstant {
 
+    public static final String MCP_ENABLED = "mcpEnabled";
+
+    public static final String MCP_SCOPES = "mcpScopes";
+
     /**
      * AES 密钥的持久化配置键，修改后已保存的 AES 密钥将无法读取。
      */

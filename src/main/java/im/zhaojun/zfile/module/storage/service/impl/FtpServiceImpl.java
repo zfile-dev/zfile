@@ -250,7 +250,9 @@ public class FtpServiceImpl extends AbstractProxyTransferService<FtpParam> imple
         try {
             ftp = getClientFromPool();
             String fileName = FileUtils.getName(pathAndName);
-            Long fileSize = param.isEnableRange() ? Convert.toLong(ftp.getClient().getSize(pathAndName),0L) : null;
+            Long fileSize = isEffectiveEnableRange(param.isEnableRange(), false)
+                    ? Convert.toLong(ftp.getClient().getSize(pathAndName), 0L)
+                    : null;
 
             InputStream inputStream = ftp.getClient().retrieveFileStream(pathAndName);
             Exception transferException = null;

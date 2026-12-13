@@ -458,7 +458,7 @@ public abstract class AbstractMicrosoftDriveService<P extends MicrosoftDrivePara
         if (fileItem == null) {
             throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
         }
-        Long fileSize = param.isEnableRange() ? fileItem.getSize() : null;
+        Long fileSize = isEffectiveEnableRange(param.isEnableRange(), true) ? fileItem.getSize() : null;
         String fileName = fileItem.getName();
         URI url = RestClientSupport.toUri(fileItem.getUrl());
 

@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 对标注 {@link LinkRateLimiter} 的方法校验直链访问频率。
+ * 按 {@link LinkRateLimiter} 限制请求频率。
  *
  * @author zhaojun
  */
@@ -34,20 +34,11 @@ public class LinkRateLimiterAspect {
 
     private final LinkRateLimiterCache linkRateLimiterCache;
 
-    /**
-     * 校验直链访问频率.
-     *
-     * @param   point
-     *          连接点
-     *
-     * @return  方法运行结果
-     */
     @Around(value = "@annotation(im.zhaojun.zfile.module.storage.annotation.LinkRateLimiter)")
     public Object around(ProceedingJoinPoint point) throws Throwable {
         SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
         Integer linkLimitSecond = systemConfig.getLinkLimitSecond();
         Integer linkDownloadLimit = systemConfig.getLinkDownloadLimit();
-        // 如果未设置直链限制, 则不进行校验
         if (linkLimitSecond == null || linkDownloadLimit == null || linkLimitSecond == 0 || linkDownloadLimit == 0) {
             return point.proceed();
         }

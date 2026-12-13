@@ -5,6 +5,7 @@ import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.mail.mapper.MailConfigMapper;
 import im.zhaojun.zfile.module.mail.model.entity.MailConfig;
+import im.zhaojun.zfile.module.mail.model.enums.MailSecurityMode;
 import im.zhaojun.zfile.module.mail.model.request.UpdateMailConfigRequest;
 import im.zhaojun.zfile.module.mail.model.result.MailConfigResult;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
@@ -28,6 +29,14 @@ import java.util.Map;
 public class MailConfigService {
 
     private static final int CONFIG_ID = 1;
+
+    private static final MailSecurityMode DEFAULT_SECURITY_MODE = MailSecurityMode.STARTTLS;
+
+    private static final int DEFAULT_CONNECTION_TIMEOUT_MS = 5000;
+
+    private static final int DEFAULT_READ_TIMEOUT_MS = 10000;
+
+    private static final int DEFAULT_WRITE_TIMEOUT_MS = 10000;
 
     @Resource
     private MailConfigMapper mailConfigMapper;
@@ -110,6 +119,31 @@ public class MailConfigService {
      */
     public MailConfig merge(UpdateMailConfigRequest request) {
         return merge(request, getConfig());
+    }
+
+    /**
+     * 基于显式提交的草稿构造独立测试配置，不借用数据库已保存的凭据或其他字段。
+     *
+     * @param   request
+     *          测试草稿请求
+     * @return  独立的邮件连接配置
+     */
+    public MailConfig buildStandaloneDraft(UpdateMailConfigRequest request) {
+        MailConfig config = new MailConfig();
+        config.setHost(request.getHost());
+        config.setPort(request.getPort());
+        config.setUsername(request.getUsername());
+        config.setPassword(request.getPassword());
+        config.setFromAddress(request.getFromAddress());
+        config.setFromName(request.getFromName());
+        config.setSecurityMode(request.getSecurityMode() == null ? DEFAULT_SECURITY_MODE : request.getSecurityMode());
+        config.setConnectionTimeoutMs(request.getConnectionTimeoutMs() == null
+                ? DEFAULT_CONNECTION_TIMEOUT_MS : request.getConnectionTimeoutMs());
+        config.setReadTimeoutMs(request.getReadTimeoutMs() == null
+                ? DEFAULT_READ_TIMEOUT_MS : request.getReadTimeoutMs());
+        config.setWriteTimeoutMs(request.getWriteTimeoutMs() == null
+                ? DEFAULT_WRITE_TIMEOUT_MS : request.getWriteTimeoutMs());
+        return config;
     }
 
     private MailConfig merge(UpdateMailConfigRequest request, MailConfig existing) {

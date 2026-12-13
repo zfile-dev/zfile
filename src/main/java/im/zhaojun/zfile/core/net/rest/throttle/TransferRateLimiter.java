@@ -42,4 +42,17 @@ public interface TransferRateLimiter {
      */
     OutputStream limit(OutputStream outputStream, int limitKb);
 
+    /**
+     * 解析当前请求生效的多线程下载/断点续传开关：具备对应授权时使用配置值，否则回落到存储源默认值。
+     *
+     * @param   configured
+     *          存储源保存的开关值
+     * @param   defaultValue
+     *          未授权时的默认开关值
+     * @return  当前请求生效的开关值
+     */
+    default boolean resolveEnableRange(boolean configured, boolean defaultValue) {
+        return defaultValue;
+    }
+
 }

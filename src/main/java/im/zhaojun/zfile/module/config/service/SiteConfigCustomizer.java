@@ -1,5 +1,7 @@
 package im.zhaojun.zfile.module.config.service;
 
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.model.result.FrontSiteConfigResult;
 
@@ -17,6 +19,13 @@ public interface SiteConfigCustomizer {
      *          待写入的系统配置
      */
     void beforeSiteSettingUpdate(SystemConfigDTO update);
+
+    /**
+     * 校验当前请求是否允许修改仪表盘区块排序。
+     */
+    default void validateDashboardOrderUpdate() {
+        throw new BizException(ErrorCode.BIZ_FORBIDDEN);
+    }
 
     /**
      * 返回前台全局配置前调整结果。

@@ -153,6 +153,28 @@ public class StorageSourceConfigService {
 
 
     /**
+     * 为新建存储源的初始参数对象填入参数定义中声明的默认值，应在合并用户显式提交的参数前调用。
+     *
+     * @param   storageType
+     *          存储源类型
+     * @param   target
+     *          新建存储源的参数对象
+     */
+    public void applyDefaultValues(StorageTypeEnum storageType, StorageSourceAllParamDTO target) {
+        if (storageType == null || target == null) {
+            return;
+        }
+        List<StorageSourceParamDef> definitions = StorageSourceContext.getStorageSourceParamListByType(storageType);
+        for (StorageSourceParamDef definition : definitions) {
+            String defaultValue = definition.getDefaultValue();
+            if (StringUtils.isEmpty(defaultValue) || !ReflectUtil.hasField(StorageSourceAllParamDTO.class, definition.getKey())) {
+                continue;
+            }
+            ReflectUtil.setFieldValue(target, definition.getKey(), defaultValue);
+        }
+    }
+
+    /**
      * 将存储源所有参数转换成指定存储类型的参数对象列表
      *
      * @param   storageId

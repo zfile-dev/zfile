@@ -651,6 +651,29 @@ public abstract class AbstractProxyTransferService<P extends ProxyTransferParam>
 
 
     /**
+     * 解析当前请求生效的多线程下载/断点续传开关：具备对应授权时使用配置值，否则回落至存储源默认值。
+     *
+     * @param   configured
+     *          存储源保存的开关值
+     * @param   defaultValue
+     *          未授权或开源版回落的默认值
+     * @return  当前请求生效的开关值
+     */
+    protected boolean isEffectiveEnableRange(boolean configured, boolean defaultValue) {
+        if (configured == defaultValue) {
+            return defaultValue;
+        }
+        TransferRateLimiter rateLimiter;
+        try {
+            rateLimiter = SpringUtil.getBean(TransferRateLimiter.class);
+        } catch (Exception e) {
+            return defaultValue;
+        }
+        return rateLimiter != null ? rateLimiter.resolveEnableRange(configured, defaultValue) : defaultValue;
+    }
+
+
+    /**
      * 将上游下载响应的状态码、响应头和响应体写入当前请求的响应，并按代理下载限速包装输出流.
      *
      * @param   clientResponse

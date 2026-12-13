@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.storage.model.result;
 
+import im.zhaojun.zfile.core.util.LogSanitizer;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -18,6 +19,10 @@ public class TestStorageConnectionResult {
 
     @Schema(description = "耗时(毫秒)")
     private long costMs;
+
+    public void setMessage(String message) {
+        this.message = LogSanitizer.sanitizeAuditMessage(message);
+    }
 
     /**
      * 构建成功结果.

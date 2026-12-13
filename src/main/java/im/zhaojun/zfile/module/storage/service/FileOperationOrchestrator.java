@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.Lock;
+import java.util.function.BooleanSupplier;
 
 /**
  * 编排用户文件操作的权限、规则、路径保护和缓存清理，实际存储操作交给存储源 Service。
@@ -377,10 +378,12 @@ public class FileOperationOrchestrator {
             if (folder) {
                 checkFolderOperation(fileService, StringUtils.concat(path, name),
                         StringUtils.concat(targetPath, targetName), FileOperatorTypeEnum.COPY);
-                return fileService.copyFolder(path, name, targetPath, targetName);
+                return writeTarget(fileService, targetPath, targetName,
+                        () -> fileService.copyFolder(path, name, targetPath, targetName));
             }
             activeContentSecurityService.checkIntroduceActiveContent(fileService.getStorageId(), name, targetName);
-            return fileService.copyFile(path, name, targetPath, targetName);
+            return writeTarget(fileService, targetPath, targetName,
+                    () -> fileService.copyFile(path, name, targetPath, targetName));
         }
     }
 
@@ -403,9 +406,9 @@ public class FileOperationOrchestrator {
             if (!folder) {
                 activeContentSecurityService.checkIntroduceActiveContent(fileService.getStorageId(), name, newName);
             }
-            boolean result = folder
+            boolean result = writeTarget(fileService, path, newName, () -> folder
                     ? fileService.renameFolder(path, name, newName)
-                    : fileService.renameFile(path, name, newName);
+                    : fileService.renameFile(path, name, newName));
             clearOnlyOfficeCache(sourceFullPath, fileService.getStorageId(), folder);
             return result;
         }
@@ -416,11 +419,26 @@ public class FileOperationOrchestrator {
         storagePermissionService.check(fileService, FileOperatorTypeEnum.MOVE);
         try (var scope = StorageAccessScope.open()) {
             String sourceFullPath = checkMove(fileService, path, name, targetPath, targetName, folder);
-            boolean result = folder
+            boolean result = writeTarget(fileService, targetPath, targetName, () -> folder
                     ? fileService.moveFolder(path, name, targetPath, targetName)
-                    : fileService.moveFile(path, name, targetPath, targetName);
+                    : fileService.moveFile(path, name, targetPath, targetName));
             clearOnlyOfficeCache(sourceFullPath, fileService.getStorageId(), folder);
             return result;
+        }
+    }
+
+    private boolean writeTarget(AbstractBaseFileService<?> service, String path, String name, BooleanSupplier operation) {
+        if (!UploadConflictStrategyContext.requiresConditionalCreate()) {
+            return operation.getAsBoolean();
+        }
+        StoragePath target = StoragePath.resolve(service.getCurrentUserBasePath(), StringUtils.concat(path, name));
+        Lock lock = uploadWriteLockService.getLock(service.getStorageId(), target);
+        lock.lock();
+        try {
+            uploadConflictResolveService.resolve(service, path, name, UploadConflictStrategyEnum.FAIL_ON_EXIST);
+            return operation.getAsBoolean();
+        } finally {
+            lock.unlock();
         }
     }
 

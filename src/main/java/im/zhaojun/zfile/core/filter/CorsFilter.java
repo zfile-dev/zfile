@@ -25,12 +25,23 @@ import java.util.List;
 @Component
 public class CorsFilter implements Filter {
 
+    public static final String MCP_ENDPOINT_PATH = "/api/mcp";
+
+    public static boolean isMcpEndpointRequest(HttpServletRequest request) {
+        return request.getRequestURI().equals(request.getContextPath() + MCP_ENDPOINT_PATH);
+    }
+
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
         HttpServletRequest httpServletRequest = (HttpServletRequest) request;
         HttpServletResponse httpServletResponse = (HttpServletResponse) response;
 
         if (httpServletRequest.getRequestURI().equals("/favicon.ico")) {
+            return;
+        }
+
+        if (isMcpEndpointRequest(httpServletRequest)) {
+            chain.doFilter(request, response);
             return;
         }
 

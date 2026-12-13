@@ -3,7 +3,7 @@ package im.zhaojun.zfile.module.storage.service.upload;
 import im.zhaojun.zfile.module.storage.model.enums.UploadConflictStrategyEnum;
 
 /**
- * 通过线程上下文向存储实现传递上传冲突策略。
+ * 通过线程上下文向存储实现传递上传、复制、移动和重命名的目标冲突策略。
  *
  * @author zhaojun
  */

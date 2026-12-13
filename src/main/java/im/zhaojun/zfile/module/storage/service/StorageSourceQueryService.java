@@ -71,6 +71,15 @@ public class StorageSourceQueryService {
      */
     @Cacheable(key = "'dto-' + #id", unless = "#result == null", condition = "#id != null")
     public StorageSourceDTO findDTOById(Integer id) {
+        var dto = loadStoredDTO(id);
+        if (dto != null && dto.getStorageSourceAllParam() != null) {
+            maskOAuthToken(dto.getStorageSourceAllParam());
+        }
+        return dto;
+    }
+
+    /** 服务端合并或测试配置需要原始凭据，返回的 DTO 不进入管理端回显缓存。 */
+    public StorageSourceDTO loadStoredDTO(Integer id) {
         StorageSource storageSource = storageSourceMapper.selectById(id);
         StorageSourceAllParamDTO storageSourceAllParam = new StorageSourceAllParamDTO();
         for (StorageSourceConfig storageSourceConfig : storageSourceConfigService.selectStorageConfigByStorageId(id)) {
@@ -82,9 +91,6 @@ public class StorageSourceQueryService {
         }
 
         normalizeMandatoryProxyConfig(storageSource == null ? null : storageSource.getType(), storageSourceAllParam);
-
-        // 管理端回显脱敏：OAuth token 以占位符返回
-        maskOAuthToken(storageSourceAllParam);
 
         return storageSourceConvert.entityToDTO(storageSource, storageSourceAllParam);
     }

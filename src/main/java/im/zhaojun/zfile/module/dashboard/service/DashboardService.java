@@ -80,7 +80,6 @@ public class DashboardService {
      */
     public DashboardKpiDetailResult getKpiDetail() {
         Date now = new Date();
-        // 趋势窗口含今天共 KPI_TREND_DAYS 天，从首日 0 点开始
         Date trendStart = DateUtils.beginOfDay(offsetDay(now, -(KPI_TREND_DAYS - 1)));
         String trendStartTime = DateUtils.formatDateTime(trendStart);
 
@@ -173,8 +172,8 @@ public class DashboardService {
      * @param   rows
      *          SQL 聚合结果，可能缺失部分天，date 为 yyyy-MM-dd
      * @param   trendStart
-     *          趋势首日（14 天前的 0 点）
-     * @return  补齐后的连续 14 天趋势，按日期升序
+     *          含今天的统计窗口首日零点
+     * @return  按日期升序排列的趋势，缺失日期补零
      */
     private List<DashboardTrendItem> fillTrend(List<DashboardTrendItem> rows, Date trendStart) {
         Map<String, Long> countByDate = new LinkedHashMap<>();

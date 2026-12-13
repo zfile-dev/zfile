@@ -56,10 +56,49 @@ public class PasswordConfigCommandService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(key = "#storageId")
     public void batchSave(Integer storageId, List<PasswordConfig> passwordConfigList) {
+        validateRules(passwordConfigList);
+        passwordConfigMapper.lockStorage(storageId);
+        replace(storageId, passwordConfigList, passwordConfigMapper.findByStorageId(storageId));
+    }
+
+    /** ID 仅对当前规则集有效，替换后数据库会为所有行分配新 ID。 */
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(key = "#storageId")
+    public List<PasswordConfig> replacePreservingPasswords(Integer storageId, List<PasswordConfig> rules) {
+        if (passwordConfigMapper.lockStorage(storageId) == null) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
+        }
+        var before = passwordConfigMapper.findByStorageId(storageId);
+        Map<Integer, PasswordConfig> remaining = new LinkedHashMap<>();
+        before.forEach(rule -> remaining.put(rule.getId(), rule));
+        for (var rule : rules) {
+            if (rule.getStorageId() != null && !storageId.equals(rule.getStorageId())) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "规则所属存储源不匹配");
+            }
+            if (rule.getId() != null) {
+                var previous = remaining.remove(rule.getId());
+                if (previous == null) {
+                    throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "规则 ID 已失效、重复或不属于当前存储源");
+                }
+                if (rule.getPassword() == null) {
+                    rule.setPassword(previous.getPassword());
+                }
+            } else if (rule.getPassword() == null) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "新规则缺少目录密码");
+            }
+        }
+        validateRules(rules);
+        replace(storageId, rules, before);
+        return rules;
+    }
+
+    private void validateRules(List<PasswordConfig> passwordConfigList) {
         passwordConfigList.forEach(passwordRuleAssembler::fillForPersist);
         StorageRuleMatcher.validateExpressions(passwordConfigList, "密码规则");
 
-        List<PasswordConfig> before = passwordConfigMapper.findByStorageId(storageId);
+    }
+
+    private void replace(Integer storageId, List<PasswordConfig> passwordConfigList, List<PasswordConfig> before) {
         int deleteSize = passwordConfigMapper.deleteByStorageId(storageId);
         log.info("批量保存存储源 ID 为 {} 的密码规则完成，原有 {} 条，本次保存 {} 条",
                 storageId, deleteSize, passwordConfigList.size());
