@@ -6,6 +6,7 @@ import im.zhaojun.zfile.module.share.model.dto.SharePermissionDTO;
 import im.zhaojun.zfile.module.share.model.enums.ShareTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 import java.util.Date;
 import java.util.List;
@@ -14,14 +15,9 @@ import java.util.List;
  * @author zhaojun
  */
 @Data
+@EqualsAndHashCode(callSuper = true)
 @Schema(description = "分享链接详情响应")
-public class ShareLinkResult {
-
-    @Schema(title = "分享链接 key")
-    private String shareKey;
-
-    @Schema(title = "是否需要密码")
-    private Boolean needPassword;
+public class ShareLinkResult extends ShareAccessResult {
 
     @Schema(title = "是否已过期")
     private Boolean expired;

@@ -21,6 +21,8 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
@@ -206,52 +208,46 @@ public class RequestHolder {
         if (RequestContextHolder.getRequestAttributes() == null) {
             return null;
         }
-        HttpServletRequest request = RequestHolder.getRequest();
+        return getRequestServerAddress(getRequest());
+    }
 
+    public static String getRequestServerAddress(HttpServletRequest request) {
         String forwardedHost = JakartaServletUtil.getHeaderIgnoreCase(request, "X-Forwarded-Host");
         String forwardedPort = JakartaServletUtil.getHeaderIgnoreCase(request, "X-Forwarded-Port");
         String forwardedProto = JakartaServletUtil.getHeaderIgnoreCase(request, "X-Forwarded-Proto");
 
         String scheme = StringUtils.isBlank(forwardedProto) ? request.getScheme() : forwardedProto;
 
-        // 优先使用 X-Forwarded-Host，其次使用 Host 头，最后使用 request.getServerName()
-        String serverName;
         String hostHeader = StringUtils.isNotBlank(forwardedHost) ? forwardedHost : request.getHeader("Host");
-        if (StringUtils.isNotBlank(hostHeader)) {
-            // Host 头可能包含端口信息，如 "example.com:8080"
-            String[] hostParts = hostHeader.split(":");
-            serverName = hostParts[0];
-            // 如果 Host 头包含端口且没有显式设置 X-Forwarded-Port，则使用 Host 头中的端口
-            if (hostParts.length > 1 && StringUtils.isBlank(forwardedPort)) {
-                forwardedPort = hostParts[1];
+        try {
+            String host = request.getServerName();
+            int port = -1;
+            if (StringUtils.isNotBlank(hostHeader)) {
+                URI authority = new URI("//" + hostHeader).parseServerAuthority();
+                if (authority.getHost() == null || authority.getRawUserInfo() != null || !authority.getRawPath().isEmpty()
+                        || authority.getRawQuery() != null || authority.getRawFragment() != null) {
+                    return null;
+                }
+                host = authority.getHost();
+                port = authority.getPort();
             }
-        } else {
-            serverName = request.getServerName();
-        }
-
-        // 端口处理逻辑
-        String port;
-        if (StringUtils.isNotBlank(forwardedPort)) {
-            port = forwardedPort;
-        } else if (StringUtils.isNotBlank(forwardedProto)) {
-            // 如果设置了转发协议但没有设置端口，使用协议默认端口
-            port = "https".equalsIgnoreCase(forwardedProto) ? "443" : "80";
-        } else {
-            port = String.valueOf(request.getServerPort());
-        }
-
-        // 移除默认端口
-        if ("443".equals(port) && "https".equalsIgnoreCase(scheme)) {
-            port = "";
-        }
-        if ("80".equals(port) && "http".equalsIgnoreCase(scheme)) {
-            port = "";
-        }
-
-        if (StringUtils.isBlank(port)) {
-            return scheme + "://" + serverName;
-        } else {
-            return scheme + "://" + serverName + ":" + port;
+            if (StringUtils.isNotBlank(forwardedPort)) {
+                port = Integer.parseInt(forwardedPort);
+                if (port < 0) {
+                    return null;
+                }
+            } else if (port < 0 && StringUtils.isBlank(forwardedProto)) {
+                port = request.getServerPort();
+            }
+            if (port > 65535) {
+                return null;
+            }
+            if ((port == 443 && "https".equalsIgnoreCase(scheme)) || (port == 80 && "http".equalsIgnoreCase(scheme))) {
+                port = -1;
+            }
+            return new URI(scheme, null, host, port, null, null, null).toString();
+        } catch (NumberFormatException | URISyntaxException e) {
+            return null;
         }
     }
 

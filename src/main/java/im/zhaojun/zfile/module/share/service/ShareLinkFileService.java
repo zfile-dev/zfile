@@ -76,9 +76,8 @@ public class ShareLinkFileService {
      * @return 分享文件信息
      */
     public ShareFileInfoResult getShareFileList(String shareKey, String relativePath, String password, String folderPassword, String orderBy, String orderDirection) {
-        ShareLink shareLink = shareLinkService.getVisitableShareLink(shareKey);
-
-        validateSharePassword(shareLink, password, relativePath, AuditLogSceneEnum.FILE_LIST);
+        ShareLink shareLink = shareLinkService.getPasswordVerifiedShareLink(
+                shareKey, password, relativePath, AuditLogSceneEnum.FILE_LIST);
 
         try {
             BrowseListCoreResult browseListCoreResult = fileQueryAppService.list(BrowseListAppRequest.builder()
@@ -95,7 +94,7 @@ public class ShareLinkFileService {
                     .ignoreFolderPassword(Boolean.TRUE.equals(shareLink.getIgnoreFolderPassword()))
                     .build());
 
-            ShareLinkResult shareLinkResult = shareLinkService.getShareLinkInfo(shareKey);
+            ShareLinkResult shareLinkResult = shareLinkService.buildVisitorShareInfo(shareLink);
 
             // 更新访问次数（只在访问根路径时更新）
             if (StrUtil.isBlank(relativePath) || "/".equals(relativePath)) {
@@ -146,10 +145,10 @@ public class ShareLinkFileService {
      * @return 下载地址
      */
     public String getShareFileDownloadUrl(String shareKey, String filePath, String sign, boolean download) {
-        ShareLink shareLink = getValidShareLink(shareKey);
         if (!shareDownloadSignService.validate(shareKey, filePath, sign)) {
             throw new BizException(ErrorCode.BIZ_INVALID_SIGNATURE);
         }
+        ShareLink shareLink = shareLinkService.getValidShareLink(shareKey);
         // 签名有效期内管理员可能已收回预览和下载权限，下载时按当前分享权限再次校验。
         if (!SharePermissionService.allowsFileContent(shareLink)
                 || (download && !Boolean.TRUE.equals(shareLink.getAllowDownload()))) {
@@ -232,32 +231,12 @@ public class ShareLinkFileService {
      * @return  分享链接
      */
     public ShareLink getPreviewableShareLink(String shareKey, String password) {
-        ShareLink shareLink = shareLinkService.getVisitableShareLink(shareKey);
-        validateSharePassword(shareLink, password, null, AuditLogSceneEnum.VALIDATE);
+        ShareLink shareLink = shareLinkService.getPasswordVerifiedShareLink(
+                shareKey, password, null, AuditLogSceneEnum.VALIDATE);
         if (!Boolean.TRUE.equals(shareLink.getAllowPreview())) {
             throw new BizException(ErrorCode.BIZ_SHARE_PREVIEW_FORBIDDEN);
         }
         return shareLink;
     }
-
-    private ShareLink getValidShareLink(String shareKey) {
-        return shareLinkService.getValidShareLink(shareKey);
-    }
-
-    /**
-     * 验证分享密码
-     *
-     * @param shareLink 分享链接
-     * @param password  输入的密码
-     * @param path      访问路径, 用于记录校验失败日志
-     * @param scene     审计场景
-     */
-    private void validateSharePassword(ShareLink shareLink, String password, String path, AuditLogSceneEnum scene) {
-        if (!ShareLinkService.passwordMatches(shareLink, password)) {
-            shareLinkService.recordSharePasswordVerifyFail(shareLink.getShareKey(), path, scene);
-            throw new BizException(ErrorCode.BIZ_SHARE_PASSWORD_ERROR);
-        }
-    }
-
 
 }

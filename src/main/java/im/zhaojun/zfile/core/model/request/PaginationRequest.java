@@ -11,6 +11,8 @@ import lombok.Data;
 @Data
 public class PaginationRequest {
 
+    public static final int DEFAULT_MAX_LIMIT = 100;
+
     @Schema(title = "分页页数")
     private Integer page = 1;
 
@@ -21,14 +23,18 @@ public class PaginationRequest {
      * 列表查询的分页规整：页码缺省或小于 1 时取 1，每页条数缺省或小于 1 时取 10、大于 100 时取 100。
      */
     protected void normalizePagination() {
+        normalizePagination(DEFAULT_MAX_LIMIT);
+    }
+
+    protected void normalizePagination(int maxLimit) {
         if (page == null || page < 1) {
             page = 1;
         }
         if (limit == null || limit < 1) {
             limit = 10;
         }
-        if (limit > 100) {
-            limit = 100;
+        if (limit > maxLimit) {
+            limit = maxLimit;
         }
     }
 

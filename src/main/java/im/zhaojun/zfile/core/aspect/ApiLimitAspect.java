@@ -46,11 +46,11 @@ public class ApiLimitAspect {
         String ip = ClientIpUtils.getRequiredClientIp();
 
         String key = API_LIMIT_KEY_PREFIX.concat(ip).concat(methodName);
-        AtomicLong atomicLong = apiLimitTimedCache.get(key, false);
-        if (atomicLong == null) {
-            apiLimitTimedCache.put(key, new AtomicLong(1), millis);
-        } else {
-            if (atomicLong.incrementAndGet() > maxCount) {
+        synchronized (apiLimitTimedCache) {
+            AtomicLong counter = apiLimitTimedCache.get(key, false);
+            if (counter == null) {
+                apiLimitTimedCache.put(key, new AtomicLong(1), millis);
+            } else if (counter.incrementAndGet() > maxCount) {
                 throw new BizException(ErrorCode.BIZ_ACCESS_TOO_FREQUENT);
             }
         }
