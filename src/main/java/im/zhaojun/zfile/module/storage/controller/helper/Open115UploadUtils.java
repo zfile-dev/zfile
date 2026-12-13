@@ -8,7 +8,6 @@ import im.zhaojun.zfile.core.util.RateLimiter;
 import im.zhaojun.zfile.core.util.json.JsonUtil;
 import im.zhaojun.zfile.module.storage.support.Open115ApiClient;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.http.HttpMethod;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -334,7 +333,6 @@ public class Open115UploadUtils {
         return sb.toString().toUpperCase();
     }
 
-    @RegisterReflectionForBinding
     public static class InitUploadResponse {
 
         public boolean state;
@@ -399,7 +397,6 @@ public class Open115UploadUtils {
 
     }
 
-    @RegisterReflectionForBinding
     public static class UploadTokenResponse {
 
         public boolean state;

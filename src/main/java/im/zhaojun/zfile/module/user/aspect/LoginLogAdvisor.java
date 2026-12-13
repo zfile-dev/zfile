@@ -39,10 +39,6 @@ import java.util.Map;
  * 对标注 {@link LoginLogging} 的登录入口记录登录日志与审计，登录方式取注解的 method 值
  * （本地账号为 PASSWORD，LDAP 为 LDAP）。
  *
- * <p>以程序化 {@link PointcutAdvisor} 加纯 Java 注解匹配，取代 AspectJ {@code execution()} 切点：
- * {@code execution()} 切点经 AspectJ 全类型层级解析，名称混淆（{@code -H:AdvancedObfuscation}）改写第三方
- * 泛型父类型后该解析抛异常使整条切点被静默判失效，登录日志随之丢失；按注解存在性匹配不触发该解析，混淆下仍生效。
- *
  * @author zhaojun
  */
 @Component

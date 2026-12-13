@@ -2,7 +2,6 @@ package im.zhaojun.zfile.core.config.security;
 
 import cn.dev33.satoken.session.SaSession;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 
 import java.io.Serial;
 
@@ -13,7 +12,6 @@ import java.io.Serial;
  * @since 1.34.0
  */
 @JsonIgnoreProperties({"timeout"})
-@RegisterReflectionForBinding
 public class SaSessionForJacksonCustomized extends SaSession {
 
     @Serial

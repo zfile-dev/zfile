@@ -1,13 +1,11 @@
 package im.zhaojun.zfile.module.storage.model.bo;
 
 import lombok.Data;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 
 /**
  * S3 分片上传 Token 载荷。
  */
 @Data
-@RegisterReflectionForBinding
 public class S3MultipartTokenPayload {
 
     /**

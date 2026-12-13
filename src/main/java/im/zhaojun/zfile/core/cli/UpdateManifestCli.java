@@ -12,7 +12,7 @@ import java.util.Properties;
 import java.util.regex.Pattern;
 
 /**
- * 使用内置 RSA 公钥验证 Native 更新清单的 CLI。
+ * 使用内置 RSA 公钥验证更新清单的 CLI。
  * 更新脚本须在下载、解压或执行新二进制前完成验证。
  *
  * @author zhaojun

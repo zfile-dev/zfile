@@ -5,7 +5,6 @@ import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 
 /**
  * 分享权限。预览和下载都不允许时，分享页只能浏览文件列表，服务端不签发文件内容地址；
@@ -17,7 +16,6 @@ import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 @NoArgsConstructor
 @AllArgsConstructor
 @Schema(description = "分享权限")
-@RegisterReflectionForBinding
 public class SharePermissionDTO {
 
     @Schema(title = "允许预览", requiredMode = Schema.RequiredMode.REQUIRED, example = "true")

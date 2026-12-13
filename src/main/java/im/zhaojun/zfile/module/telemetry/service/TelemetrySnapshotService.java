@@ -118,18 +118,17 @@ public class TelemetrySnapshotService {
         app.put("version", buildInfo.getVersion());
         app.put("edition", productEdition.telemetryName());
         app.put("licenseConfigured", productEdition.telemetryLicenseConfigured());
-        app.put("distribution", resolveDistribution());
+        app.put("distribution", productEdition.telemetryDistribution(containerEnvDetector.isInContainer()));
         if (monitor.getProcess() != null && monitor.getProcess().getAppUptime() != null) {
             app.put("uptimeSec", monitor.getProcess().getAppUptime());
         }
     }
 
     private void appendRuntime(ObjectNode runtime, SystemMonitorResult monitor) {
-        boolean nativeImage = System.getProperty("org.graalvm.nativeimage.imagecode") != null;
         runtime.put("osFamily", normalizeOsFamily(System.getProperty("os.name")));
         runtime.put("osArch", safeValue(System.getProperty("os.arch"), "unknown"));
         runtime.put("javaMajor", resolveJavaMajor());
-        runtime.put("nativeImage", nativeImage);
+        productEdition.appendRuntimeDetails(runtime);
         runtime.put("containerized", containerEnvDetector.isInContainer());
         runtime.put("containerRuntime", containerEnvDetector.getRuntime());
         runtime.put("databaseType", resolveDatabaseType(datasourceUrl));
@@ -199,14 +198,6 @@ public class TelemetrySnapshotService {
         features.put("searchEnabled", searchEnabledCount > 0);
         features.put("shareUsed", shareCount > 0);
         features.put("shortLinkUsed", shortLinkCount > 0);
-    }
-
-    private String resolveDistribution() {
-        boolean nativeImage = System.getProperty("org.graalvm.nativeimage.imagecode") != null;
-        if (containerEnvDetector.isInContainer()) {
-            return nativeImage ? "container-native" : "container-jvm";
-        }
-        return nativeImage ? "native" : "jar";
     }
 
     static String resolveDatabaseType(String url) {

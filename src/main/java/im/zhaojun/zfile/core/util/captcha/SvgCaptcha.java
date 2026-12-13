@@ -10,7 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 使用 SVG Path 生成验证码，避免直接读取 text 标签获取答案；不依赖 AWT，可用于 Native Image。
+ * 使用 SVG Path 生成验证码，避免直接读取 text 标签获取答案；不依赖 AWT。
  *
  * @author zhaojun
  */

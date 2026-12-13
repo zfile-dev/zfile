@@ -27,10 +27,7 @@ import java.lang.reflect.Method;
  * 批量删除、移动、复制逐项捕获异常，入口校验让无权限请求整体以 403 拒绝而不是逐项失败；
  * 新建文件需要的「新建文件」权限也没有对应的存储源方法。
  *
- * <p>以程序化 {@link PointcutAdvisor} 加纯 Java 注解匹配，取代 AspectJ {@code execution()} 切点：
- * {@code execution()} 切点经 AspectJ 全类型层级解析，名称混淆（{@code -H:AdvancedObfuscation}）改写第三方
- * 泛型父类型后该解析抛异常使整条切点被静默判失效，权限校验随之关闭；按注解存在性匹配不触发该解析，混淆下仍生效。
- * 注解标注在 {@code BaseFileService} 接口方法上，经 {@link AnnotatedElementUtils} 在实现类的重写方法上回溯识别。
+ * <p>通过 {@link AnnotatedElementUtils} 从实现方法回溯到 {@code BaseFileService} 接口上的权限注解。
  *
  * @author zhaojun
  */
@@ -38,9 +35,8 @@ import java.lang.reflect.Method;
 @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
 public class FileOperatorCheckAdvisor implements PointcutAdvisor, MethodInterceptor {
 
-    // 自动代理创建器在创建第一个业务 bean 之前（AOT 处理阶段同样）就会实例化所有 Advisor bean，直接注入的依赖会
-    // 在那时连同其依赖链（直至 DataSource）一起创建：AOT 阶段没有数据库配置会失败，运行期这些 bean 也会因创建
-    // 过早而漏掉部分代理。因此只持有 ObjectProvider，到方法调用时才取 bean。
+    // 自动代理创建器在创建第一个业务 bean 之前就会实例化所有 Advisor bean，直接注入的依赖会
+    // 在那时连同其依赖链（直至 DataSource）一起创建，可能漏掉部分代理。因此到方法调用时才取 bean。
     private final ObjectProvider<StoragePermissionService> storagePermissionService;
 
     public FileOperatorCheckAdvisor(ObjectProvider<StoragePermissionService> storagePermissionService) {

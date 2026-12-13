@@ -79,7 +79,7 @@ final class ResetAdminEndpointPathResolver {
         if (codeSourceDir != null) {
             return codeSourceDir;
         }
-        return nativeExecutableDir(command);
+        return executableDir(command);
     }
 
     private static Path programDirFromProtectionDomain() {
@@ -109,7 +109,7 @@ final class ResetAdminEndpointPathResolver {
         }
     }
 
-    private static Path nativeExecutableDir(String command) {
+    private static Path executableDir(String command) {
         try {
             if (isBlank(command)) {
                 return null;

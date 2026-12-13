@@ -2,7 +2,6 @@ package im.zhaojun.zfile.module.storage.model.result;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 
 import java.util.Date;
 
@@ -11,7 +10,6 @@ import java.util.Date;
  */
 @Data
 @Schema(description = "Sharepoint 网站 list 列表")
-@RegisterReflectionForBinding
 public class SharepointSiteListResult {
 
     @Schema(title="站点目录 id")

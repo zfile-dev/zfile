@@ -4,8 +4,6 @@ import cn.dev33.satoken.dao.SaTokenDao;
 import cn.dev33.satoken.dao.auto.SaTokenDaoBySessionFollowObject;
 import cn.dev33.satoken.strategy.SaStrategy;
 import cn.dev33.satoken.util.SaFoxUtil;
-import org.springframework.aot.hint.MemberCategory;
-import org.springframework.aot.hint.annotation.RegisterReflection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -25,7 +23,6 @@ import java.util.concurrent.TimeUnit;
  * @since 1.34.0
  */
 // 值序列化器写入默认类型信息，Session 终端列表按实际类型 Vector 记录，反序列化时反射调用其构造器。
-@RegisterReflection(classes = Vector.class, memberCategories = MemberCategory.INVOKE_DECLARED_CONSTRUCTORS)
 public class SaTokenDaoRedisJackson implements SaTokenDaoBySessionFollowObject {
 
     /**

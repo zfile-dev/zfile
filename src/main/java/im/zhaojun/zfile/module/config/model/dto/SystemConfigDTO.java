@@ -14,8 +14,6 @@ import im.zhaojun.zfile.module.user.model.enums.LoginCaptchaModeEnum;
 import im.zhaojun.zfile.module.user.model.enums.LoginLogModeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-import org.springframework.aot.hint.MemberCategory;
-import org.springframework.aot.hint.annotation.RegisterReflection;
 
 import java.io.Serializable;
 import java.util.List;
@@ -28,7 +26,6 @@ import java.util.List;
 @Data
 @Schema(description = "系统设置类")
 // SystemConfigLoader 会枚举并直接读写 DTO 字段，不能只依赖 MVC/Jackson 自动推导。
-@RegisterReflection(memberCategories = MemberCategory.ACCESS_DECLARED_FIELDS)
 public class SystemConfigDTO implements Serializable {
 
     private static final long serialVersionUID = 1L;

@@ -1,7 +1,6 @@
 package im.zhaojun.zfile.module.update.model;
 
 import lombok.Data;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -12,7 +11,6 @@ import java.util.List;
  * @author zhaojun
  */
 @Data
-@RegisterReflectionForBinding
 public class UpdateMetadata {
 
     private Integer schemaVersion;
