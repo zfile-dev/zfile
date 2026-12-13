@@ -4,7 +4,7 @@
 
     <groupId>im.zhaojun</groupId>
     <artifactId>zfile</artifactId>
-    <version>5.1.3</version>
+    <version>5.1.4</version>
     <name>zfile</name>
     <packaging>jar</packaging>
     <description>一个在线的文件浏览系统</description>
@@ -270,7 +270,7 @@
 	        </dependency>
 
 
-        <!-- 开发构建提供文档生成器，prod 和 native 构建只使用控制器上的注解。 -->
+        <!-- 开发构建提供文档生成器，生产构建只使用控制器上的注解。 -->
         <dependency>
             <groupId>com.baizhukui</groupId>
             <artifactId>${knife4j.artifactId}</artifactId>

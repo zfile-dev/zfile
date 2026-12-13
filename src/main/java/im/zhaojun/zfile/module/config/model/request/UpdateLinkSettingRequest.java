@@ -11,7 +11,7 @@ import java.util.List;
  * @author zhaojun
  */
 @Data
-@Schema(description = "直链设置请求参数类")
+@Schema(description = "链接与下载设置，只更新提交的字段")
 public class UpdateLinkSettingRequest {
 
     @Schema(title = "是否记录直链下载日志", example = "true")
@@ -44,19 +44,19 @@ public class UpdateLinkSettingRequest {
     @Schema(title = "直链地址前缀")
     private String directLinkPrefix;
 
-    @Schema(title = "是否显示生成短链功能", example = "true", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(title = "是否显示生成短链功能", example = "true")
     private Boolean showShortLink;
 
-    @Schema(title = "是否显示生成路径链接功能", example = "true", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(title = "是否显示生成路径链接功能", example = "true")
     private Boolean showPathLink;
 
-    @Schema(title = "限制直链下载秒数", example = "60")
+    @Schema(title = "单 IP 请求统计窗口（秒）", example = "60")
     private Integer linkLimitSecond;
 
-    @Schema(title = "限制直链下载次数", example = "10")
+    @Schema(title = "单 IP 请求上限（直链和短链合计）", example = "10")
     private Integer linkDownloadLimit;
 
-    @Schema(title = "短链过期时间设置", example = "[{value: 1, unit: \"day\"}, {value: 1, unit: \"week\"}, {value: 1, unit: \"month\"}, {value: 1, unit: \"year\"}]")
+    @Schema(title = "短链过期时间设置", example = LinkExpireDTO.OPTIONS_EXAMPLE)
     private List<LinkExpireDTO> linkExpireTimes;
 
 }

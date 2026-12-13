@@ -31,14 +31,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
-import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.*;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.stereotype.Service;
-import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.util.MultiValueMap;
+import org.springframework.util.MimeTypeUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -115,7 +113,7 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
             boolean partialContentFromInputStream = statusCode.value() == HttpStatus.PARTIAL_CONTENT.value();
             try (InputStream inputStream = clientResponse.getBody()) {
                 String fileName = FileUtils.getName(pathAndName);
-                Long totalSize = rangeEnabled && param.isEnableRange()
+                Long totalSize = rangeEnabled
                         ? RequestUtils.resolveTotalSizeFromContentRange(contentRange, contentLength)
                         : null;
                 RequestHolder.writeFile(inputStream, fileName, totalSize, getEffectiveProxyLimitSpeed(), partialContentFromInputStream, param.isProxyLinkForceDownload());
@@ -257,28 +255,28 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
         ObjectNode metadataNode = JsonUtil.createObject();
         metadataNode.put("name", fileName);
         metadataNode.set("parents", JsonUtil.toJsonNode(Collections.singletonList(getIdByPath(folderName))));
-        String jsonString = JsonUtil.toJson(metadataNode);
+        String boundary = MimeTypeUtils.generateMultipartBoundaryString();
+        // Drive 从 JSON 读取文件名，两个 MIME 分段只需声明各自的 Content-Type。
+        byte[] prefix = ("--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+                + JsonUtil.toJson(metadataNode)
+                + "\r\n--" + boundary + "\r\nContent-Type: application/octet-stream\r\n\r\n")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] suffix = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII);
+        MediaType contentType = new MediaType(MediaType.MULTIPART_RELATED, Map.of("boundary", boundary));
 
-        MultiValueMap<String, Object> requestBody = new LinkedMultiValueMap<>();
-        HttpHeaders metadataHeaders = new HttpHeaders();
-        metadataHeaders.setContentType(MediaType.APPLICATION_JSON);
-        requestBody.add("metadata", new HttpEntity<>(jsonString, metadataHeaders));
-
-        HttpHeaders fileHeaders = new HttpHeaders();
-        fileHeaders.setContentType(MediaType.APPLICATION_OCTET_STREAM);
-        fileHeaders.setContentDisposition(ContentDisposition.formData().name("media").filename(fileName, StandardCharsets.UTF_8).build());
-        // 必须使用 InputStreamResource 本身: 其子类会让消息转换器为计算 Content-Length 先读完输入流
-        requestBody.add("media", new HttpEntity<>(new InputStreamResource(inputStream), fileHeaders));
-
-            executeWithTranslate(() -> {
-                // 上传走流式客户端(readTimeout=0)，避免大文件上传被「读取超时」打断
-                streamingRestClient().post()
-                        .uri(DRIVE_FILE_UPLOAD_URL)
-                        .headers(headers -> headers.setContentType(MediaType.MULTIPART_RELATED))
-                        .body(requestBody)
-                        .retrieve()
-                        .toBodilessEntity();
-                return null;
+        executeWithTranslate(() -> {
+            RestClient.RequestBodySpec request = streamingRestClient().post()
+                    .uri(DRIVE_FILE_UPLOAD_URL)
+                    .contentType(contentType);
+            if (size != null && size >= 0) {
+                request.contentLength(size + prefix.length + suffix.length);
+            }
+            request.body(outputStream -> {
+                outputStream.write(prefix);
+                inputStream.transferTo(outputStream);
+                outputStream.write(suffix);
+            }).retrieve().toBodilessEntity();
+            return null;
         });
     }
 
@@ -318,7 +316,7 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
         }
 
         HttpServletRequest request = RequestHolder.getRequest();
-        boolean rangeEnabled = exportFormat == null;
+        boolean rangeEnabled = exportFormat == null && isEffectiveEnableRange(param.isEnableRange(), true);
         URI downloadUri = buildDownloadUri(fileId, exportFormat);
         String responseFileName = exportFormat == null
                 ? pathAndName
@@ -328,7 +326,7 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
             streamingRestClient().get()
                     .uri(downloadUri)
                     .headers(headers -> {
-                        if (rangeEnabled && param.isEnableRange()) {
+                        if (rangeEnabled) {
                             String rangeHeader = request.getHeader(HttpHeaders.RANGE);
                             if (StringUtils.isNotEmpty(rangeHeader)) {
                                 headers.set(HttpHeaders.RANGE, rangeHeader);

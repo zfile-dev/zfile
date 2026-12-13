@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 固定大小的守护线程池执行器，用于隔离慢任务。
  *
  * <p>注册为 Bean 时须声明 {@code destroyMethod = ""} 禁用销毁方法推断，由 {@link DisposableBean} 直接关闭线程池，
- * 避免 Native Image 停机时反射调用 shutdown。线程设为守护线程，未完成的任务不阻塞 JVM 退出。</p>
+ * 避免停机时反射调用 shutdown。线程设为守护线程，未完成的任务不阻塞 JVM 退出。</p>
  *
  * @author zhaojun
  */

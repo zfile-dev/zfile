@@ -3,7 +3,7 @@ package im.zhaojun.zfile.module.mail.controller;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckRole;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
-import im.zhaojun.zfile.core.annotation.ApiLimit;
+import im.zhaojun.zfile.module.mail.service.MailTestSendService;
 import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.module.mail.model.entity.MailConfig;
 import im.zhaojun.zfile.module.mail.model.enums.MailTemplateType;
@@ -18,7 +18,7 @@ import im.zhaojun.zfile.module.mail.service.MailTemplateService;
 import im.zhaojun.zfile.module.user.service.login.PasswordTransferCryptoService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.annotation.Resource;
+import lombok.RequiredArgsConstructor;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,19 +33,18 @@ import org.springframework.web.bind.annotation.PathVariable;
 @SaCheckLogin
 @SaCheckRole("admin")
 @RequestMapping("/api/admin/mail")
+@RequiredArgsConstructor
 public class AdminMailController {
 
-    @Resource
-    private MailConfigService mailConfigService;
+    private final MailConfigService mailConfigService;
 
-    @Resource
-    private MailDeliveryService mailDeliveryService;
+    private final MailTestSendService mailTestSendService;
 
-    @Resource
-    private MailTemplateService mailTemplateService;
+    private final MailDeliveryService mailDeliveryService;
 
-    @Resource
-    private PasswordTransferCryptoService passwordTransferCryptoService;
+    private final MailTemplateService mailTemplateService;
+
+    private final PasswordTransferCryptoService passwordTransferCryptoService;
 
     /**
      * 获取邮件服务配置。
@@ -100,14 +99,12 @@ public class AdminMailController {
      */
     @PostMapping("/test-send")
     @DemoDisable
-    @ApiLimit(timeout = 60, maxCount = 10)
     @Operation(summary = "发送测试邮件")
     public AjaxJson<Void> testSend(@Valid @RequestBody TestMailRequest request) {
-        request.setPassword(passwordTransferCryptoService.decryptIfEncrypted(request.getPassword()));
-        MailConfig config = mailConfigService.merge(request);
-        mailDeliveryService.sendTestMail(config, request.getRecipient(),
-                request.getTemplateSubject(), request.getTemplateHtmlContent(),
-                request.getTemplateTextContent());
+        mailTestSendService.testSend(request, () -> {
+            request.setPassword(passwordTransferCryptoService.decryptIfEncrypted(request.getPassword()));
+            return mailConfigService.merge(request);
+        });
         return AjaxJson.getSuccess("测试邮件已发送");
     }
 

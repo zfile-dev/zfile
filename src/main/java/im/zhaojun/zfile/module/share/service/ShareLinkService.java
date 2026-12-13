@@ -29,6 +29,7 @@ import im.zhaojun.zfile.module.share.model.entity.ShareLink;
 import im.zhaojun.zfile.module.share.model.request.CreateShareLinkRequest;
 import im.zhaojun.zfile.module.share.model.request.ShareLinkListRequest;
 import im.zhaojun.zfile.module.share.model.result.CreateShareLinkResult;
+import im.zhaojun.zfile.module.share.model.result.ShareAccessResult;
 import im.zhaojun.zfile.module.share.model.result.ShareLinkResult;
 import im.zhaojun.zfile.module.storage.context.StorageSourceContext;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
@@ -63,6 +64,9 @@ public class ShareLinkService {
 
     @Resource
     private ShareLinkQueryService shareLinkQueryService;
+
+    @Resource
+    private ShareAccessLimiter shareAccessLimiter;
 
     @Resource
     private ShareLinkCommandService shareLinkCommandService;
@@ -222,8 +226,18 @@ public class ShareLinkService {
     /**
      * 根据分享 key 获取分享信息
      */
-    public ShareLinkResult getShareLinkInfo(String shareKey) {
+    public ShareAccessResult getShareLinkInfo(String shareKey) {
         ShareLink shareLink = getVisitableShareLink(shareKey);
+        if (StrUtil.isNotBlank(shareLink.getPassword())) {
+            ShareAccessResult prompt = new ShareAccessResult();
+            prompt.setShareKey(shareKey);
+            prompt.setNeedPassword(true);
+            return prompt;
+        }
+        return buildVisitorShareInfo(shareLink);
+    }
+
+    ShareLinkResult buildVisitorShareInfo(ShareLink shareLink) {
         return buildShareLinkResult(shareLink, false);
     }
 
@@ -232,29 +246,36 @@ public class ShareLinkService {
      */
     public boolean verifyPassword(String shareKey, String password) {
         ShareLink shareLink = getVisitableShareLink(shareKey);
-        boolean result = passwordMatches(shareLink, password);
-        if (!result) {
-            recordSharePasswordVerifyFail(shareKey, null, AuditLogSceneEnum.VERIFY);
+        return verifyPassword(shareLink, password, null, AuditLogSceneEnum.VERIFY);
+    }
+
+    public ShareLinkResult getVerifiedShareInfo(String shareKey, String password) {
+        ShareLink shareLink = getVisitableShareLink(shareKey);
+        return verifyPassword(shareLink, password, null, AuditLogSceneEnum.VERIFY) ? buildVisitorShareInfo(shareLink) : null;
+    }
+
+    ShareLink getPasswordVerifiedShareLink(String shareKey, String password, String path, AuditLogSceneEnum scene) {
+        ShareLink shareLink = getVisitableShareLink(shareKey);
+        if (!verifyPassword(shareLink, password, path, scene)) {
+            throw new BizException(ErrorCode.BIZ_SHARE_PASSWORD_ERROR);
         }
-        return result;
+        return shareLink;
     }
 
-    /**
-     * 判断输入是否满足分享密码：分享未设置密码时任何输入都通过，设置了密码时输入必须与之完全相同。
-     *
-     * @param   shareLink
-     *          分享链接
-     *
-     * @param   password
-     *          输入的密码
-     *
-     * @return  是否通过
-     */
-    static boolean passwordMatches(ShareLink shareLink, String password) {
-        return StrUtil.isBlank(shareLink.getPassword()) || Objects.equals(shareLink.getPassword(), password);
+    private boolean verifyPassword(ShareLink shareLink, String password, String path, AuditLogSceneEnum scene) {
+        if (StrUtil.isBlank(shareLink.getPassword())) {
+            return true;
+        }
+        boolean matches = Objects.equals(shareLink.getPassword(), password);
+        shareAccessLimiter.checkPasswordAttempt(ClientIpUtils.getRequiredClientIp(), shareLink.getShareKey(),
+                !matches && StrUtil.isNotEmpty(password));
+        if (!matches) {
+            recordSharePasswordVerifyFail(shareLink.getShareKey(), path, scene);
+        }
+        return matches;
     }
 
-    void recordSharePasswordVerifyFail(String shareKey, String path, AuditLogSceneEnum scene) {
+    private void recordSharePasswordVerifyFail(String shareKey, String path, AuditLogSceneEnum scene) {
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("shareKey", shareKey);
         if (StrUtil.isNotBlank(path)) {
@@ -273,8 +294,15 @@ public class ShareLinkService {
      * @return 分享链接
      */
     public ShareLink getValidShareLink(String shareKey) {
+        return getValidShareLink(shareKey, null);
+    }
+
+    private ShareLink getValidShareLink(String shareKey, String visitorIp) {
         ShareLink shareLink = getByShareKey(shareKey);
         if (shareLink == null) {
+            if (visitorIp != null) {
+                shareAccessLimiter.recordMissing(visitorIp, shareKey);
+            }
             throw new BizException(ErrorCode.BIZ_SHARE_LINK_NOT_EXIST);
         }
 
@@ -300,7 +328,9 @@ public class ShareLinkService {
                 && UserConstant.isAnonymousUserId(ZFileAuthUtil.getCurrentUserId())) {
             throw new BizException(ErrorCode.BIZ_SHARE_LOGIN_REQUIRED);
         }
-        return getValidShareLink(shareKey);
+        String visitorIp = ClientIpUtils.getRequiredClientIp();
+        shareAccessLimiter.checkLookupAllowed(visitorIp);
+        return getValidShareLink(shareKey, visitorIp);
     }
 
     /**
@@ -331,7 +361,11 @@ public class ShareLinkService {
      * 管理员查询全部分享列表（分页）
      */
     public Page<ShareLinkResult> getAdminShareList(ShareLinkListRequest request) {
-        request.handleDefaultValue();
+        return getAdminShareList(request, ShareLinkListRequest.DEFAULT_MAX_LIMIT);
+    }
+
+    public Page<ShareLinkResult> getAdminShareList(ShareLinkListRequest request, int maxLimit) {
+        request.handleDefaultValue(maxLimit);
 
         LambdaQueryWrapper<ShareLink> queryWrapper = buildAdminShareListQueryWrapper(request);
         Page<ShareLink> page = shareLinkMapper.selectPage(

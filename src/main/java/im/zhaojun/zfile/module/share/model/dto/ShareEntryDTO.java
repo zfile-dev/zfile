@@ -8,7 +8,6 @@ import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 
 /**
  * 分享条目 DTO
@@ -18,7 +17,6 @@ import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 @AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
 @Schema(description = "分享条目")
-@RegisterReflectionForBinding
 public class ShareEntryDTO {
 
     @Schema(title = "条目名称", example = "document.pdf")

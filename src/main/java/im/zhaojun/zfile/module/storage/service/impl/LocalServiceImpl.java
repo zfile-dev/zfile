@@ -254,7 +254,10 @@ public class LocalServiceImpl extends AbstractProxyTransferService<LocalParam> {
 
         String accessRoot = getCurrentUserBasePath();
         StoragePath source = StoragePath.resolve(accessRoot, StringUtils.concat(path, name));
-        if (operatorTypeEnum == FileOperatorTypeEnum.RENAME) {
+        if (UploadConflictStrategyContext.requiresConditionalCreate()) {
+            StoragePath target = StoragePath.resolve(accessRoot, StringUtils.concat(newPath, newName));
+            driver().transferIfAbsent(source, target, operatorTypeEnum == FileOperatorTypeEnum.COPY);
+        } else if (operatorTypeEnum == FileOperatorTypeEnum.RENAME) {
             driver().rename(source, newName);
         } else {
             StoragePath target = StoragePath.resolve(accessRoot, StringUtils.concat(newPath, newName));
@@ -302,7 +305,7 @@ public class LocalServiceImpl extends AbstractProxyTransferService<LocalParam> {
 
         TransferRateLimiter rateLimiter = SpringUtil.getBean(TransferRateLimiter.class);
         Integer effectiveProxyLimitSpeed = rateLimiter.resolveLimit(this::getEffectiveProxyLimitSpeed);
-        boolean enableRange = param.isEnableRange();
+        boolean enableRange = isEffectiveEnableRange(param.isEnableRange(), true);
         if (enableRange && effectiveProxyLimitSpeed == null) {
             // 允许多线程下载且不限速
             body = new FileSystemResource(file);

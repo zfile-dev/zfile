@@ -14,8 +14,6 @@ import im.zhaojun.zfile.module.user.model.enums.LoginCaptchaModeEnum;
 import im.zhaojun.zfile.module.user.model.enums.LoginLogModeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
-import org.springframework.aot.hint.MemberCategory;
-import org.springframework.aot.hint.annotation.RegisterReflection;
 
 import java.io.Serializable;
 import java.util.List;
@@ -27,11 +25,17 @@ import java.util.List;
  */
 @Data
 @Schema(description = "系统设置类")
-// SystemConfigLoader 会枚举并直接读写 DTO 字段，不能只依赖 MVC/Jackson 自动推导。
-@RegisterReflection(memberCategories = MemberCategory.ACCESS_DECLARED_FIELDS)
+// 配置加载器直接读写字段，MCP 还通过 Jackson 和 Spring Bean 属性访问配置。
 public class SystemConfigDTO implements Serializable {
 
     private static final long serialVersionUID = 1L;
+
+    @Schema(title = "启用 MCP 服务")
+    private Boolean mcpEnabled;
+
+    @JSONStringParse
+    @Schema(title = "MCP 已启用的功能分档")
+    private List<String> mcpScopes;
 
     @Schema(title = "站点名称", example = "ZFile Site Name")
     private String siteName;
@@ -258,6 +262,9 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "每次加载更多文件数", example = "50")
     private Integer loadMoreSize;
 
+    @Schema(title = "滚动到底部自动加载", example = "false")
+    private Boolean autoLoadMore;
+
     @Schema(title = "默认排序字段", example = "name")
     private String defaultSortField;
 
@@ -288,16 +295,16 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "管理员页面点击版本号打开更新日志", example = "true")
     private Boolean siteAdminVersionOpenChangeLog;
 
-    @Schema(title = "限制直链下载秒数", example = "60")
+    @Schema(title = "单 IP 请求统计窗口（秒）", example = "60")
     private Integer linkLimitSecond;
 
-    @Schema(title = "限制直链下载次数", example = "10")
+    @Schema(title = "单 IP 请求上限（直链和短链合计）", example = "10")
     private Integer linkDownloadLimit;
 
     @Schema(title = "网站 favicon 图标地址", example = "https://www.example.com/favicon.ico")
     private String faviconUrl;
 
-    @Schema(title = "短链过期时间设置", example = "[{value: 1, unit: \"day\"}, {value: 1, unit: \"week\"}, {value: 1, unit: \"month\"}, {value: 1, unit: \"year\"}]")
+    @Schema(title = "短链过期时间设置", example = LinkExpireDTO.OPTIONS_EXAMPLE)
     @JSONStringParse
     private List<LinkExpireDTO> linkExpireTimes;
 

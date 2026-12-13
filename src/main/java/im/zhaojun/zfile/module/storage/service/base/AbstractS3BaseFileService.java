@@ -25,6 +25,7 @@ import im.zhaojun.zfile.module.storage.service.upload.UploadConflictStrategyCont
 import im.zhaojun.zfile.module.storage.support.S3ProxyHttpClients;
 import im.zhaojun.zfile.module.storage.support.S3PutBucketCorsContentMd5Interceptor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.io.input.BoundedInputStream;
 import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -342,7 +343,7 @@ public abstract class AbstractS3BaseFileService<P extends S3BaseParam> extends A
         String bucketName = param.getBucketName();
         String trimStartPath = driver().objectKey(new StoragePath(pathAndName));
 
-        boolean enableRange = param.isEnableRange();
+        boolean enableRange = isEffectiveEnableRange(param.isEnableRange(), true);
         // 原样透传客户端 Range 请求头, 不用 Integer.MAX_VALUE 占位构造:
         // 占位会把 Range 上界截断到 2GB, 导致大于 2GB 的对象只能下载/续传前 2GB.
         String rangeHeader = enableRange ? RequestHolder.getRequest().getHeader(HttpHeaders.RANGE) : null;
@@ -374,7 +375,18 @@ public abstract class AbstractS3BaseFileService<P extends S3BaseParam> extends A
                 .key(trimStartPath)
                 .build();
         try (ResponseInputStream<GetObjectResponse> inputStream = s3ClientNew.getObject(request)) {
-            consumer.accept(inputStream);
+            var body = BoundedInputStream.builder().setInputStream(inputStream).setPropagateClose(false).get();
+            boolean fullyConsumed = false;
+            try {
+                consumer.accept(body);
+                Long length = inputStream.response().contentLength();
+                fullyConsumed = length == null || length < 0 ? body.read() == -1 : body.getCount() == length;
+            } finally {
+                // Apache HTTP 会在 close 时读完剩余字节以复用连接，提前退出时必须先断开。
+                if (!fullyConsumed) {
+                    inputStream.abort();
+                }
+            }
         }
     }
 

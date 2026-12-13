@@ -513,11 +513,12 @@ public class Open115ServiceImpl extends AbstractOAuthRestClientService<Open115Pa
         String fullPath = remotePath(new StoragePath(pathAndName));
         String originUrl = getOpen115DownloadUrlByPickCode(filePickCode(fullPath));
         HttpServletRequest request = RequestHolder.getRequest();
+        boolean enableRange = isEffectiveEnableRange(param.isEnableRange(), true);
         executeWithTranslate(() -> {
             streamingRestClient().get()
                     .uri(RestClientSupport.toUri(originUrl))
                     .headers(headers -> {
-                        if (param.isEnableRange()) {
+                        if (enableRange) {
                             String rangeHeader = request.getHeader(HttpHeaders.RANGE);
                             if (StringUtils.isNotBlank(rangeHeader)) {
                                 headers.set(HttpHeaders.RANGE, rangeHeader);
@@ -527,7 +528,7 @@ public class Open115ServiceImpl extends AbstractOAuthRestClientService<Open115Pa
                         headers.set(HttpHeaders.USER_AGENT, StringUtils.isBlank(userAgent) ? DEFAULT_USER_AGENT : userAgent);
                     })
                     .exchange((_, clientResponse) -> {
-                        writeDownloadResponse(clientResponse, param.isEnableRange());
+                        writeDownloadResponse(clientResponse, enableRange);
                         return null;
                     });
             return null;

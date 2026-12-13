@@ -10,15 +10,13 @@ import im.zhaojun.zfile.core.annotation.DemoDisable;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.exception.core.SystemException;
 import im.zhaojun.zfile.core.util.AjaxJson;
+import im.zhaojun.zfile.module.share.service.ShareCreationService;
 import im.zhaojun.zfile.core.util.LocalProxyDownloadUtils;
 import im.zhaojun.zfile.core.util.RequestHolder;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.user.util.ZFileAuthUtil;
 import im.zhaojun.zfile.core.util.ExcelExportUtils;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
-import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
-import im.zhaojun.zfile.module.log.util.AuditValueFormatter;
-import im.zhaojun.zfile.module.log.service.AuditLogService;
 import im.zhaojun.zfile.module.onlyoffice.model.OnlyOfficeFile;
 import im.zhaojun.zfile.module.onlyoffice.service.OnlyOfficeConfigService;
 import im.zhaojun.zfile.module.onlyoffice.service.OnlyOfficePreviewAvailabilityService;
@@ -32,14 +30,13 @@ import im.zhaojun.zfile.module.share.model.request.ShareOnlyOfficeConfigTokenReq
 import im.zhaojun.zfile.module.share.model.request.VerifySharePasswordRequest;
 import im.zhaojun.zfile.module.share.model.result.CreateShareLinkResult;
 import im.zhaojun.zfile.module.share.model.result.ShareFileInfoResult;
+import im.zhaojun.zfile.module.share.model.result.ShareAccessResult;
 import im.zhaojun.zfile.module.share.model.result.ShareLinkResult;
 import im.zhaojun.zfile.module.share.service.ShareLinkFileService;
 import im.zhaojun.zfile.module.share.service.ShareLinkService;
 import im.zhaojun.zfile.module.share.service.ShareDownloadSignService;
 import im.zhaojun.zfile.module.share.util.ShareLinkFormatUtils;
-import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
 import im.zhaojun.zfile.module.storage.model.enums.FileTypeEnum;
-import im.zhaojun.zfile.module.storage.service.StoragePermissionService;
 import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -51,13 +48,13 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 分享文件相关接口
@@ -69,7 +66,10 @@ import java.util.Map;
 @Slf4j
 @RequestMapping("/api/share")
 @RestController
+@RequiredArgsConstructor
 public class ShareLinkController {
+
+    private final ShareCreationService operations;
 
     @Resource
     private ShareLinkService shareLinkService;
@@ -87,43 +87,21 @@ public class ShareLinkController {
     private OnlyOfficePreviewAvailabilityService onlyOfficePreviewAvailabilityService;
 
     @Resource
-    private AuditLogService auditLogService;
-
-    @Resource
-    private StoragePermissionService storagePermissionService;
-
-    @Resource
     private ShareDownloadSignService shareDownloadSignService;
 
     @ApiOperationSupport(order = 1)
     @Operation(summary = "创建分享链接", description = "根据指定的文件或文件夹创建分享链接")
     @PostMapping("/create")
     public AjaxJson<CreateShareLinkResult> createShareLink(@Valid @RequestBody CreateShareLinkRequest request) {
-        storagePermissionService.check(request.getStorageKey(), FileOperatorTypeEnum.SHARE_LINK);
-        Map<String, Object> detail = AuditValueFormatter.detail("storageKey", request.getStorageKey(),
-                "shareType", request.getShareType(),
-                "entryCount", request.getShareEntries().size(),
-                "expireTime", request.getExpireDate(),
-                "customKeyUsed", StringUtils.isNotBlank(request.getShareKey()));
-        try {
-            CreateShareLinkResult result = shareLinkService.createShareLink(request);
-            auditLogService.success(AuditLogActionEnum.SHARE_CREATE, "SHARE", result.getShareKey(), result.getShareKey(),
-                    "创建分享链接", AuditValueFormatter.detailWithMessage(detail, null, "shareKey", result.getShareKey()));
-            return AjaxJson.getSuccessData(result);
-        } catch (Exception e) {
-            auditLogService.fail(AuditLogActionEnum.SHARE_CREATE, "SHARE", request.getShareKey(), request.getShareKey(),
-                    "创建分享链接失败", AuditValueFormatter.detailWithMessage(detail, e.getMessage(), "shareKey", request.getShareKey()));
-            throw e;
-        }
+        return AjaxJson.getSuccessData(operations.createShareLink(request));
     }
 
     @ApiOperationSupport(order = 2)
-    @Operation(summary = "获取分享信息", description = "根据分享链接key获取分享的基本信息，无需密码")
+    @Operation(summary = "获取分享信息", description = "加密分享仅返回分享码和密码提示，公开分享返回详情")
     @GetMapping("/info/{shareKey}")
     @Parameter(in = ParameterIn.PATH, name = "shareKey", description = "分享链接key", required = true, schema = @Schema(type = "string"))
-    public AjaxJson<ShareLinkResult> getShareInfo(@PathVariable String shareKey) {
-        ShareLinkResult result = shareLinkService.getShareLinkInfo(shareKey);
-        return AjaxJson.getSuccessData(result);
+    public AjaxJson<ShareAccessResult> getShareInfo(@PathVariable String shareKey) {
+        return AjaxJson.getSuccessData(shareLinkService.getShareLinkInfo(shareKey));
     }
 
     @ApiOperationSupport(order = 3)
@@ -132,6 +110,12 @@ public class ShareLinkController {
     public AjaxJson<Boolean> verifyPassword(@Valid @RequestBody VerifySharePasswordRequest request) {
         boolean isValid = shareLinkService.verifyPassword(request.getShareKey(), request.getPassword());
         return AjaxJson.getSuccessData(isValid);
+    }
+
+    @Operation(summary = "验密并获取分享信息", description = "密码正确时返回访客可见的分享详情，密码错误时 data 为空")
+    @PostMapping(value = "/verify", params = "includeInfo=true")
+    public AjaxJson<ShareLinkResult> getVerifiedShareInfo(@Valid @RequestBody VerifySharePasswordRequest request) {
+        return AjaxJson.getSuccessData(shareLinkService.getVerifiedShareInfo(request.getShareKey(), request.getPassword()));
     }
 
     @ApiOperationSupport(order = 4)

@@ -304,7 +304,7 @@ public class PasswordPolicyService {
 
     /**
      * 序列化历史密码列表。历史密码仅含 hash/salt 两个字段，手工读写 JSON 节点，
-     * 避免 GraalVM native 镜像中缺少 PasswordHistoryItem 的反射配置而导致改密失败。
+     * 避免依赖 PasswordHistoryItem 的反射配置。
      *
      * @param   list
      *          历史密码列表

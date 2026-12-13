@@ -12,6 +12,7 @@ import im.zhaojun.zfile.module.storage.model.request.operator.BatchMoveOrCopyFil
 import im.zhaojun.zfile.module.storage.model.result.operator.BatchOperatorResult;
 import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
 import im.zhaojun.zfile.module.storage.service.base.BatchMoveSupport;
+import im.zhaojun.zfile.module.storage.service.upload.UploadConflictStrategyContext;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
@@ -164,7 +165,9 @@ public class BatchFileOperationService {
         String targetPath = request.getTargetPath();
         Map<String, Boolean> pathCheckCache = new HashMap<>();
 
-        boolean nativeMove = fileService instanceof BatchMoveSupport && "move".equals(action)
+        // 原生批量移动没有逐项目标锁或条件写入语义。
+        boolean nativeMove = !UploadConflictStrategyContext.requiresConditionalCreate()
+                && fileService instanceof BatchMoveSupport && "move".equals(action)
                 && targetNameList.size() > 1 && targetNameList.equals(request.getNameList())
                 && new HashSet<>(targetNameList).size() == targetNameList.size();
         List<Integer> pending = new ArrayList<>();

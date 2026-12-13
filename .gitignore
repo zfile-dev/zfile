@@ -2,7 +2,6 @@ HELP.md
 target/
 !.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
-!**/src/test/**/target/
 
 ### STS ###
 .apt_generated
@@ -29,7 +28,6 @@ target/
 /.nb-gradle/
 build/
 !**/src/main/**/build/
-!**/src/test/**/build/
 
 ### VS Code ###
 .vscode/
@@ -48,15 +46,13 @@ build/
 ### Claude Code ###
 .ace-tool/
 docs/
-# PGO 采集与 Native 基准使用的只读存储 fixture
-!/scripts/native-benchmark-fixture/**/docs/
+!/docs/
+/docs/*
+!/docs/download-log.md
 ### macOS ###
 .DS_Store
 
-### 本地测试凭据（含真实密钥，切勿提交）###
-src/test/resources/storage-credentials.properties
 
-### 本地 native 构建 / 性能分析产物（二进制、JFR、堆转储、报告，勿提交）###
 .build/
 zfile-artifacts/
 profiling-output/

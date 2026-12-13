@@ -11,7 +11,7 @@ import javax.sql.DataSource;
 /**
  * 以 {@link SqliteImmediateTransactionManager} 代替 Spring Boot 自动配置的事务管理器.
  *
- * <p>数据库类型在运行时按连接判断，Native Image 构建时固定的条件不影响切换到其他数据库.
+ * <p>数据库类型在运行时按连接判断，允许在启动时切换数据库。
  *
  * @author zhaojun
  */

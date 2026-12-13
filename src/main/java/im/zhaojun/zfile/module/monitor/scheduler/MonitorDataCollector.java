@@ -79,10 +79,9 @@ public class MonitorDataCollector {
     private long aggregateWindowStart = 0;
 
     /**
-     * OSHI/JNA 依赖平台原生能力，native image 下初始化失败时监控降级为空数据，不影响主应用启动。
+     * OSHI/JNA 依赖平台原生能力，初始化失败时监控降级为空数据，不影响主应用启动。
      * 初始化成功后为 true，采集器整体停止后置为 false。Windows 单项指标读取失败时继续采集其他指标。
-     * 初始化（含创建 SystemInfo）抛出异常或 {@link LinkageError}（原生库加载失败、类初始化失败、
-     * native image 缺少反射或 JNI 登记）时保持 false，本进程不再采样；其他 {@link Error} 继续抛出。
+     * 初始化（含创建 SystemInfo）抛出异常或 {@link LinkageError}（原生库加载失败等）时保持 false，本进程不再采样；其他 {@link Error} 继续抛出。
      */
     private volatile boolean monitorAvailable = false;
 

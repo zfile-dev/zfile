@@ -6,7 +6,7 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * 直链访问频率限制注解，标注了此注解的请求，会被校验访问频率是否符合要求.
+ * 直链和短链按客户端 IP 共用请求计数。请求进入时计数，不以下载成功为条件。
  *
  * @author zhaojun
  */

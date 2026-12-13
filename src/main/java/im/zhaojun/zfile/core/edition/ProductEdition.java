@@ -1,5 +1,7 @@
 package im.zhaojun.zfile.core.edition;
 
+import tools.jackson.databind.node.ObjectNode;
+
 /**
  * 当前运行的产品版本。
  *
@@ -21,6 +23,13 @@ public interface ProductEdition {
      */
     default boolean telemetryLicenseConfigured() {
         return false;
+    }
+
+    default String telemetryDistribution(boolean inContainer) {
+        return inContainer ? "container-jvm" : "jar";
+    }
+
+    default void appendRuntimeDetails(ObjectNode runtime) {
     }
 
 }

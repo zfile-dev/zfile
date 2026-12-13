@@ -377,7 +377,9 @@ public class UpYunServiceImpl extends AbstractProxyTransferService<UpYunParam> {
         }
         InputStream inputStream = responseBody.byteStream();
         String fileName = FileUtils.getName(pathAndName);
-        Long fileSize = param.isEnableRange() ? Convert.toLong(response.header(HttpHeaders.CONTENT_LENGTH, "0")) : null;
+        Long fileSize = isEffectiveEnableRange(param.isEnableRange(), true)
+                ? Convert.toLong(response.header(HttpHeaders.CONTENT_LENGTH, "0"))
+                : null;
         RequestHolder.writeFile(inputStream, fileName, fileSize, getEffectiveProxyLimitSpeed(), false, param.isProxyLinkForceDownload());
         return null;
     }

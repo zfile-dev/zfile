@@ -3,10 +3,8 @@ package im.zhaojun.zfile.module.link.controller;
 import com.github.xiaoymin.knife4j.annotations.ApiOperationSupport;
 import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.core.config.spring.DynamicRequestMappingRegistry;
-import im.zhaojun.zfile.core.exception.ErrorCode;
-import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.AjaxJson;
-import im.zhaojun.zfile.core.util.FileUtils;
+import im.zhaojun.zfile.module.link.service.FileLinkCreationService;
 import im.zhaojun.zfile.core.util.RequestHolder;
 import im.zhaojun.zfile.core.util.SpringMvcUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
@@ -16,15 +14,6 @@ import im.zhaojun.zfile.module.link.model.request.BatchGenerateLinkRequest;
 import im.zhaojun.zfile.module.link.model.result.BatchGenerateLinkResponse;
 import im.zhaojun.zfile.module.link.service.LinkDownloadService;
 import im.zhaojun.zfile.module.link.service.WechatBrowserGuideService;
-import im.zhaojun.zfile.module.link.util.LinkKeyUtils;
-import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
-import im.zhaojun.zfile.module.log.util.AuditValueFormatter;
-import im.zhaojun.zfile.module.log.service.AuditLogService;
-import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
-import im.zhaojun.zfile.module.storage.model.enums.FileTypeEnum;
-import im.zhaojun.zfile.module.storage.service.StoragePermissionService;
-import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
-import im.zhaojun.zfile.module.storage.service.query.StorageSourceResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -43,9 +32,7 @@ import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 路径直链接口
@@ -59,6 +46,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class DirectLinkController {
 
+    private final FileLinkCreationService operations;
+
     private final LinkDownloadService linkDownloadService;
 
     private final WechatBrowserGuideService wechatBrowserGuideService;
@@ -66,12 +55,6 @@ public class DirectLinkController {
     private final SystemConfigService systemConfigService;
 
     private final DynamicRequestMappingRegistry dynamicRequestMappingRegistry;
-
-    private final StorageSourceResolver storageSourceResolver;
-
-    private final AuditLogService auditLogService;
-
-    private final StoragePermissionService storagePermissionService;
 
     public static final String DIRECT_LINK_SUFFIX_PATH = "/{storageKey}/**";
 
@@ -111,42 +94,7 @@ public class DirectLinkController {
     @ApiOperationSupport(order = 1)
     @Operation(summary = "生成路径直链", description ="对指定存储源的某文件路径生成路径直链")
     public AjaxJson<List<BatchGenerateLinkResponse>> generatorPathLink(@RequestBody @Valid BatchGenerateLinkRequest batchGenerateLinkRequest) {
-        storagePermissionService.check(batchGenerateLinkRequest.getStorageKey(), FileOperatorTypeEnum.LINK);
-        FileUtils.checkPathSecurity(batchGenerateLinkRequest.getPaths().toArray(String[]::new));
-        String storageKey = batchGenerateLinkRequest.getStorageKey();
-        Map<String, Object> detail = AuditValueFormatter.detail("storageKey", storageKey,
-                "pathCount", batchGenerateLinkRequest.getPaths().size(),
-                "expireTime", batchGenerateLinkRequest.getExpireTime(),
-                "customKeyUsed", StringUtils.isNotBlank(batchGenerateLinkRequest.getCustomKey()));
-        try {
-            List<BatchGenerateLinkResponse> result = new ArrayList<>();
-
-            String serverAddress = systemConfigService.getAxiosFromDomainOrSetting();
-            String directLinkPrefix = systemConfigService.getSystemConfig().getDirectLinkPrefix();
-
-            AbstractBaseFileService<?> baseFileService = storageSourceResolver.getByStorageKey(storageKey);
-            if (baseFileService == null) {
-                throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
-            }
-            String currentUserBasePath = baseFileService.getCurrentUserBasePath();
-
-            for (String path : batchGenerateLinkRequest.getPaths()) {
-                storagePermissionService.checkFilePath(baseFileService.getStorageId(),
-                        StringUtils.concat(currentUserBasePath, path), FileTypeEnum.FILE);
-            }
-            for (String path : batchGenerateLinkRequest.getPaths()) {
-                String fullPath = LinkKeyUtils.buildPathLinkUrl(serverAddress, directLinkPrefix, storageKey,
-                        StringUtils.concat(currentUserBasePath, path));
-                result.add(new BatchGenerateLinkResponse(fullPath));
-            }
-            auditLogService.success(AuditLogActionEnum.LINK_GENERATE, "LINK", null, "路径直链",
-                    "生成路径直链 " + result.size() + " 条", AuditValueFormatter.detailWithMessage(detail, null, "successCount", result.size()));
-            return AjaxJson.getSuccessData(result);
-        } catch (Exception e) {
-            auditLogService.fail(AuditLogActionEnum.LINK_GENERATE, "LINK", null, "路径直链",
-                    "生成路径直链失败", AuditValueFormatter.detailWithMessage(detail, e.getMessage()));
-            throw e;
-        }
+        return AjaxJson.getSuccessData(operations.generatorPathLink(batchGenerateLinkRequest));
     }
 
 }

@@ -31,6 +31,8 @@ import im.zhaojun.zfile.module.user.model.entity.UserPasskey;
 import im.zhaojun.zfile.module.user.model.entity.UserPreference;
 import im.zhaojun.zfile.module.user.model.entity.UserStorageSource;
 import im.zhaojun.zfile.module.user.model.request.CopyUserRequest;
+import im.zhaojun.zfile.module.user.model.request.PatchAdminProfileRequest;
+import im.zhaojun.zfile.module.user.model.request.PatchUserRequest;
 import im.zhaojun.zfile.module.user.model.request.SaveUserRequest;
 import im.zhaojun.zfile.module.user.model.request.UpdateUserPwdRequest;
 import im.zhaojun.zfile.module.user.util.PasswordVerifyUtils;
@@ -134,46 +136,44 @@ public class UserCommandService {
     @CacheEvict(allEntries = true)
     @Transactional(rollbackFor = Exception.class)
     public User saveOrUpdate(SaveUserRequest saveUserRequest, PasswordPolicyService.PreparedPassword prepared) {
+        requireAdminEnabled(saveUserRequest.getId(), saveUserRequest.getEnable());
         boolean create = saveUserRequest.getId() == null;
         User oldUser = create ? null : userMapper.selectById(saveUserRequest.getId());
-        User externallyManagedUser = null;
-        if (saveUserRequest.getId() != null && externalAccountPolicy.isExternallyManaged(saveUserRequest.getId())) {
-            externallyManagedUser = oldUser;
-            if (externallyManagedUser == null) {
-                throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
-            }
+        boolean externallyManaged = !create && externalAccountPolicy.isExternallyManaged(saveUserRequest.getId());
+        if (externallyManaged && oldUser == null) {
+            throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
         }
-        String username = externallyManagedUser == null ? saveUserRequest.getUsername() : externallyManagedUser.getUsername();
-        String nickname = externallyManagedUser == null ? saveUserRequest.getNickname() : externallyManagedUser.getNickname();
-        String normalizedEmail = externallyManagedUser == null
-                ? userAccountIdentifierService.normalizeEmail(saveUserRequest.getEmail()) : externallyManagedUser.getEmail();
-        userAccountIdentifierService.validateAvailable(
-                username, normalizedEmail, saveUserRequest.getId());
 
         User user = new User();
         user.setId(saveUserRequest.getId());
-        user.setUsername(username);
-        user.setNickname(nickname);
-        user.setEmail(normalizedEmail);
-        user.setEmailVerified(externallyManagedUser == null
-                ? Boolean.TRUE.equals(saveUserRequest.getEmailVerified()) : externallyManagedUser.getEmailVerified());
+        if (externallyManaged) {
+            user.setUsername(oldUser.getUsername());
+            user.setNickname(oldUser.getNickname());
+            user.setEmail(oldUser.getEmail());
+            user.setEmailVerified(oldUser.getEmailVerified());
+        } else {
+            user.setUsername(saveUserRequest.getUsername());
+            user.setNickname(saveUserRequest.getNickname());
+            user.setEmail(userAccountIdentifierService.normalizeEmail(saveUserRequest.getEmail()));
+            user.setEmailVerified(Boolean.TRUE.equals(saveUserRequest.getEmailVerified()));
+        }
+        userAccountIdentifierService.validateAvailable(user.getUsername(), user.getEmail(), user.getId());
         user.setEnable(saveUserRequest.getEnable());
         user.setDefaultPermissions(saveUserRequest.getDefaultPermissions());
-        if (prepared != null) {
-            // 载入当前密码，确认按其历史准备新密码后密码未被修改
-            user.setPassword(oldUser == null ? null : oldUser.getPassword());
-            passwordPolicyService.apply(user, prepared);
-        }
+        applyPreparedPassword(user, oldUser, prepared);
 
-        normalizeUserStorageRootPaths(saveUserRequest.getUserStorageSourceList(), saveUserRequest.getId(), username);
+        List<UserStorageSource> grants = saveUserRequest.getUserStorageSourceList();
+        if (grants != null) {
+            normalizeUserStorageRootPaths(grants, user.getId(), user.getUsername());
+        }
         if (create) {
             userLicensePolicy.checkCanCreateUser();
             userMapper.insert(user);
         } else {
             userMapper.updateById(user);
         }
-        userStorageSourceCommandService.syncByUserId(user.getId(), saveUserRequest.getUserStorageSourceList());
-        updateAdminLoginRedirectIfNeeded(saveUserRequest);
+        userStorageSourceCommandService.syncByUserId(user.getId(), grants);
+        updateAdminLoginRedirectIfNeeded(saveUserRequest.getId(), saveUserRequest.getAdminLoginRedirect());
         auditLogService.success(create ? AuditLogActionEnum.USER_CREATE : AuditLogActionEnum.USER_UPDATE,
                 "USER", user.getId(), user.getUsername(),
                 create ? "创建用户" : "更新用户",
@@ -181,10 +181,125 @@ public class UserCommandService {
         return user;
     }
 
-    private void normalizeUserStorageRootPaths(List<UserStorageSource> rows, Integer userId, String username) {
-        if (rows == null) {
+    /**
+     * 局部更新普通用户。仅写入补丁中显式提供的列；外部托管账号的身份字段会被忽略；授权列表为 null 时保留原授权。
+     */
+    @CacheEvict(allEntries = true)
+    @Transactional(rollbackFor = Exception.class)
+    public User patchUser(Integer userId, PatchUserRequest patch, PasswordPolicyService.PreparedPassword prepared) {
+        if (userId == null || UserConstant.ADMIN_ID.equals(userId)) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST);
+        }
+        User oldUser = userMapper.selectById(userId);
+        if (oldUser == null) {
+            throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
+        }
+        boolean externallyManaged = externalAccountPolicy.isExternallyManaged(userId);
+
+        User update = new User();
+        update.setId(userId);
+        boolean clearEmail = false;
+        if (!externallyManaged) {
+            update.setUsername(patch.getUsername());
+            update.setNickname(patch.getNickname());
+            if (patch.getEmail() != null) {
+                String normalizedEmail = userAccountIdentifierService.normalizeEmail(patch.getEmail());
+                update.setEmail(normalizedEmail);
+                clearEmail = normalizedEmail == null && oldUser.getEmail() != null;
+                boolean emailChanged = !Objects.equals(normalizedEmail, oldUser.getEmail());
+                if (normalizedEmail == null) {
+                    update.setEmailVerified(false);
+                } else if (patch.getEmailVerified() != null) {
+                    update.setEmailVerified(patch.getEmailVerified());
+                } else if (emailChanged) {
+                    update.setEmailVerified(false);
+                }
+            } else {
+                update.setEmailVerified(patch.getEmailVerified());
+            }
+        }
+        userAccountIdentifierService.validateAvailable(update.getUsername(), update.getEmail(), userId);
+        update.setEnable(patch.getEnable());
+        update.setDefaultPermissions(patch.getDefaultPermissions());
+        applyPreparedPassword(update, oldUser, prepared);
+
+        String effectiveUsername = update.getUsername() == null ? oldUser.getUsername() : update.getUsername();
+        List<UserStorageSource> grants = patch.getUserStorageSourceList();
+        if (grants != null) {
+            normalizeUserStorageRootPaths(grants, userId, effectiveUsername);
+        }
+        if (hasUserColumnChanges(update, prepared != null)) {
+            userMapper.updateById(update);
+        }
+        if (clearEmail) {
+            userMapper.update(null, Wrappers.<User>lambdaUpdate()
+                    .eq(User::getId, userId)
+                    .set(User::getEmail, null));
+        }
+        if (grants != null) {
+            userStorageSourceCommandService.syncByUserId(userId, grants);
+        } else if (update.getEnable() != null && !Objects.equals(update.getEnable(), oldUser.getEnable())) {
+            zfileCacheManager.clearUserEnableStorageSourceCache(userId);
+        }
+        User saved = userMapper.selectById(userId);
+        auditLogService.success(AuditLogActionEnum.USER_UPDATE, "USER", saved.getId(), saved.getUsername(),
+                "更新用户", buildUserAuditDetail(oldUser, saved, prepared != null));
+        return saved;
+    }
+
+    /**
+     * 管理员资料补丁只写入显式允许的列，避免并发的账户身份变更被旧快照覆盖。
+     * 仅在用户表字段确有变化时记录 USER_UPDATE，存储权限和跳转配置沿用各自的专项审计。
+     */
+    @CacheEvict(allEntries = true)
+    @Transactional(rollbackFor = Exception.class)
+    public void patchAdminProfile(PatchAdminProfileRequest patch) {
+        User original = requireAdminUser();
+        var changes = new ArrayList<Map<String, Object>>();
+        User update = new User();
+        update.setId(UserConstant.ADMIN_ID);
+        if (patch.getNickname() != null) {
+            update.setNickname(patch.getNickname());
+            AuditValueFormatter.addChange(changes, "nickname", original.getNickname(), update.getNickname());
+        }
+        if (patch.getDefaultPermissions() != null) {
+            update.setDefaultPermissions(patch.getDefaultPermissions());
+            AuditValueFormatter.addChange(changes, "defaultPermissions", sortedPermissions(original), sortedPermissions(update));
+        }
+        if (update.getNickname() != null || update.getDefaultPermissions() != null) {
+            userMapper.updateById(update);
+        }
+        if (patch.getUserStorageSourceList() != null) {
+            normalizeUserStorageRootPaths(patch.getUserStorageSourceList(), UserConstant.ADMIN_ID, original.getUsername());
+            userStorageSourceCommandService.syncByUserId(UserConstant.ADMIN_ID, patch.getUserStorageSourceList());
+        }
+        updateAdminLoginRedirectIfNeeded(UserConstant.ADMIN_ID, patch.getAdminLoginRedirect());
+        if (!changes.isEmpty()) {
+            auditLogService.success(AuditLogActionEnum.USER_UPDATE, "USER", UserConstant.ADMIN_ID, original.getUsername(),
+                    "更新管理员资料", AuditValueFormatter.buildChangeDetail(changes));
+        }
+    }
+
+    private void applyPreparedPassword(User target, User oldUser, PasswordPolicyService.PreparedPassword prepared) {
+        if (prepared == null) {
             return;
         }
+        // 载入当前密码，确认按其历史准备新密码后密码未被修改
+        target.setPassword(oldUser == null ? null : oldUser.getPassword());
+        passwordPolicyService.apply(target, prepared);
+    }
+
+    private boolean hasUserColumnChanges(User update, boolean passwordChanged) {
+        return passwordChanged
+                || update.getUsername() != null
+                || update.getNickname() != null
+                || update.getEmail() != null
+                || update.getEmailVerified() != null
+                || update.getEnable() != null
+                || update.getDefaultPermissions() != null;
+    }
+
+    private void normalizeUserStorageRootPaths(List<UserStorageSource> rows, Integer userId, String username) {
         for (UserStorageSource row : rows) {
             if (row == null || row.getStorageSourceId() == null) {
                 throw new BizException(ErrorCode.BIZ_STORAGE_USER_PERMISSION_PARAM_INVALID);
@@ -193,14 +308,19 @@ public class UserCommandService {
         }
     }
 
-    private void updateAdminLoginRedirectIfNeeded(SaveUserRequest saveUserRequest) {
-        if (!Objects.equals(UserConstant.ADMIN_ID, saveUserRequest.getId())
-                || saveUserRequest.getAdminLoginRedirect() == null) {
+    private void requireAdminEnabled(Integer id, Boolean enable) {
+        if (UserConstant.ADMIN_ID.equals(id) && Boolean.FALSE.equals(enable)) {
+            throw new BizException(ErrorCode.BIZ_FORBIDDEN, "不能禁用内置管理员");
+        }
+    }
+
+    private void updateAdminLoginRedirectIfNeeded(Integer userId, String adminLoginRedirect) {
+        if (!Objects.equals(UserConstant.ADMIN_ID, userId) || adminLoginRedirect == null) {
             return;
         }
 
         SystemConfigDTO systemConfigDTO = new SystemConfigDTO();
-        systemConfigDTO.setAdminLoginRedirect(saveUserRequest.getAdminLoginRedirect());
+        systemConfigDTO.setAdminLoginRedirect(adminLoginRedirect);
         systemConfigService.updateSystemConfig(systemConfigDTO);
     }
 
@@ -215,6 +335,7 @@ public class UserCommandService {
      */
     @CacheEvict(key = "#id")
     public void updateUserEnable(Integer id, boolean enable) {
+        requireAdminEnabled(id, enable);
         User oldUser = userMapper.selectById(id);
         User user = new User();
         user.setId(id);

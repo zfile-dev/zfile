@@ -11,10 +11,10 @@ import jakarta.validation.constraints.Pattern;
  * @author zhaojun
  */
 @Data
-@Schema(description = "显示设置请求参数类")
+@Schema(description = "显示设置，只更新提交的字段")
 public class UpdateViewSettingRequest {
 
-    @Schema(title = "首页视图模式", description = "all: 展示全部存储源, first: 自动打开首个存储源, mixed: 仅有一个可用存储源时自动打开，否则展示全部存储源", example = "mixed", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(title = "首页视图模式", description = "all: 展示全部存储源, first: 自动打开首个存储源, mixed: 仅有一个可用存储源时自动打开，否则展示全部存储源", example = "mixed")
     private RootViewModeEnum rootViewMode;
 
     @Schema(title = "启用前台目录树", example = "true")
@@ -23,13 +23,13 @@ public class UpdateViewSettingRequest {
     @Schema(title = "启用文件收藏", example = "true")
     private Boolean favoriteEnabled;
 
-    @Schema(title = "页面布局", description ="full:全屏,center:居中", example = "full", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(title = "页面布局", description ="full:全屏,center:居中", example = "full")
     private String layout;
 
     @Schema(title = "移动端页面布局", description ="full:全屏,center:居中", example = "full")
     private String mobileLayout;
 
-    @Schema(title = "列表尺寸", description ="large:大,default:中,small:小", example = "default", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(title = "列表尺寸", description ="large:大,default:中,small:小", example = "default")
     private String tableSize;
 
     @Schema(title = "自定义视频文件后缀格式")
@@ -55,7 +55,7 @@ public class UpdateViewSettingRequest {
             example = "{\"video\":0,\"audio\":0,\"image\":0,\"pdf\":0,\"text\":1,\"office\":2,\"three3d\":3,\"kkfileview\":4}")
     private String previewerPriority;
 
-    @Schema(title = "是否显示网站公告", example = "true", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(title = "是否显示网站公告", example = "true")
     private Boolean showAnnouncement;
 
     @Schema(title = "网站公告", example = "ZFile 网站公告")
@@ -127,6 +127,9 @@ public class UpdateViewSettingRequest {
 
     @Schema(title = "每次加载更多文件数", example = "50")
     private Integer loadMoreSize;
+
+    @Schema(title = "滚动到底部自动加载", example = "false")
+    private Boolean autoLoadMore;
 
     @Schema(title = "默认排序字段", example = "name")
     private String defaultSortField;

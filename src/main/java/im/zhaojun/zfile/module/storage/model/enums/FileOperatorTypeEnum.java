@@ -5,8 +5,6 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.aot.hint.MemberCategory;
-import org.springframework.aot.hint.annotation.RegisterReflection;
 
 import java.lang.reflect.Field;
 
@@ -19,7 +17,6 @@ import java.lang.reflect.Field;
 @Getter
 @AllArgsConstructor
 // 通过字段反射读取 @Deprecated，并通过 @EnumValue 参与枚举值转换。
-@RegisterReflection(memberCategories = {MemberCategory.ACCESS_PUBLIC_FIELDS, MemberCategory.ACCESS_DECLARED_FIELDS})
 public enum FileOperatorTypeEnum {
 
     @Deprecated

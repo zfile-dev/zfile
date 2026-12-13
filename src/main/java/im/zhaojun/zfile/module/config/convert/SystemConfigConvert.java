@@ -48,6 +48,12 @@ public interface SystemConfigConvert {
 
     SystemConfigDTO toSystemConfigDTO(UpdateSecuritySettingRequest request);
 
+    SystemConfigDTO toSystemConfigDTO(UpdateGuestConfigRequest request);
+
+    SystemConfigDTO toSystemConfigDTO(UpdateAccessSettingRequest request);
+
+    SystemConfigDTO toSystemConfigDTO(UpdateSessionConfigRequest request);
+
     SystemConfigDTO toSystemConfigDTO(UpdateLinkSettingRequest request);
 
     SystemConfigDTO toSystemConfigDTO(UpdateShareConfigRequest request);

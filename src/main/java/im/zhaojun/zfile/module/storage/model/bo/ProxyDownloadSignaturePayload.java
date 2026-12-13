@@ -1,7 +1,6 @@
 package im.zhaojun.zfile.module.storage.model.bo;
 
 import lombok.Data;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 
 /**
  * 代理下载签名载荷。
@@ -9,7 +8,6 @@ import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
  * @author zhaojun
  */
 @Data
-@RegisterReflectionForBinding
 public class ProxyDownloadSignaturePayload {
 
     /**

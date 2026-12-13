@@ -9,6 +9,7 @@ import im.zhaojun.zfile.module.sso.mapper.SsoConfigMapper;
 import im.zhaojun.zfile.module.sso.mapper.UserSsoBindingMapper;
 import im.zhaojun.zfile.module.sso.model.entity.SsoConfig;
 import im.zhaojun.zfile.module.sso.model.enums.SsoProtocolType;
+import im.zhaojun.zfile.module.sso.model.request.PatchSsoConfigRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.StringUtils;
 import org.springframework.cache.annotation.CacheConfig;
@@ -49,6 +50,32 @@ public class SsoCommandService {
     @CacheEvict(allEntries = true)
     public SsoConfig saveOrUpdate(SsoConfig ssoConfig) {
         SsoConfig current = ssoConfig.getId() == null ? null : ssoConfigMapper.selectById(ssoConfig.getId());
+        return persistConfig(ssoConfig, current);
+    }
+
+    /**
+     * 在事务内局部更新已有 SSO 服务商配置，避免事务外读快照导致的并发旧值回写。
+     *
+     * @param   id
+     *          SSO 配置 ID
+     * @param   patch
+     *          仅包含本次提交字段的补丁
+     * @return  更新后的配置
+     */
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(allEntries = true)
+    public SsoConfig patch(Integer id, PatchSsoConfigRequest patch) {
+        SsoConfig current = ssoConfigMapper.selectById(id);
+        if (current == null) {
+            throw new BizException(ErrorCode.BIZ_NOT_FOUND);
+        }
+        SsoConfig updated = copyOf(current);
+        applyPatch(updated, patch);
+        validateRequiredFields(updated);
+        return persistConfig(updated, current);
+    }
+
+    private SsoConfig persistConfig(SsoConfig ssoConfig, SsoConfig current) {
         if (ssoConfig.getProtocolType() == SsoProtocolType.WEWORK
                 && !StringUtils.hasText(ssoConfig.getWeworkCorpSecret()) && current != null) {
             ssoConfig.setWeworkCorpSecret(current.getWeworkCorpSecret());
@@ -76,6 +103,136 @@ public class SsoCommandService {
                 ssoConfig.getProvider(), (isCreate ? "新增" : "更新") + " SSO 服务商配置",
                 buildAuditDetail(current, ssoConfig));
         return ssoConfig;
+    }
+
+    private static SsoConfig copyOf(SsoConfig source) {
+        SsoConfig copy = new SsoConfig();
+        copy.setId(source.getId());
+        copy.setProvider(source.getProvider());
+        copy.setName(source.getName());
+        copy.setIcon(source.getIcon());
+        copy.setClientId(source.getClientId());
+        copy.setClientSecret(source.getClientSecret());
+        copy.setWeworkCorpId(source.getWeworkCorpId());
+        copy.setWeworkAgentId(source.getWeworkAgentId());
+        copy.setWeworkCorpSecret(source.getWeworkCorpSecret());
+        copy.setAuthUrl(source.getAuthUrl());
+        copy.setTokenUrl(source.getTokenUrl());
+        copy.setUserInfoUrl(source.getUserInfoUrl());
+        copy.setScope(source.getScope());
+        copy.setProtocolType(source.getProtocolType());
+        copy.setIssuer(source.getIssuer());
+        copy.setDiscoveryUrl(source.getDiscoveryUrl());
+        copy.setJwksUrl(source.getJwksUrl());
+        copy.setSubjectField(source.getSubjectField());
+        copy.setDisplayNameField(source.getDisplayNameField());
+        copy.setUsernameField(source.getUsernameField());
+        copy.setEmailField(source.getEmailField());
+        copy.setAvatarField(source.getAvatarField());
+        copy.setUnboundPolicy(source.getUnboundPolicy());
+        copy.setIdentityConfigConfirmed(source.getIdentityConfigConfirmed());
+        copy.setEnabled(source.getEnabled());
+        copy.setOrderNum(source.getOrderNum());
+        return copy;
+    }
+
+    private static void applyPatch(SsoConfig target, PatchSsoConfigRequest patch) {
+        if (patch.getProvider() != null) {
+            target.setProvider(patch.getProvider());
+        }
+        if (patch.getName() != null) {
+            target.setName(patch.getName());
+        }
+        if (patch.getIcon() != null) {
+            target.setIcon(patch.getIcon());
+        }
+        if (patch.getClientId() != null) {
+            target.setClientId(patch.getClientId());
+        }
+        if (patch.getClientSecret() != null) {
+            target.setClientSecret(patch.getClientSecret());
+        }
+        if (patch.getWeworkCorpId() != null) {
+            target.setWeworkCorpId(patch.getWeworkCorpId());
+        }
+        if (patch.getWeworkAgentId() != null) {
+            target.setWeworkAgentId(patch.getWeworkAgentId());
+        }
+        if (patch.getWeworkCorpSecret() != null) {
+            target.setWeworkCorpSecret(patch.getWeworkCorpSecret());
+        }
+        if (patch.getAuthUrl() != null) {
+            target.setAuthUrl(patch.getAuthUrl());
+        }
+        if (patch.getTokenUrl() != null) {
+            target.setTokenUrl(patch.getTokenUrl());
+        }
+        if (patch.getUserInfoUrl() != null) {
+            target.setUserInfoUrl(patch.getUserInfoUrl());
+        }
+        if (patch.getScope() != null) {
+            target.setScope(patch.getScope());
+        }
+        if (patch.getProtocolType() != null) {
+            target.setProtocolType(patch.getProtocolType());
+        }
+        if (patch.getIssuer() != null) {
+            target.setIssuer(patch.getIssuer());
+        }
+        if (patch.getDiscoveryUrl() != null) {
+            target.setDiscoveryUrl(patch.getDiscoveryUrl());
+        }
+        if (patch.getJwksUrl() != null) {
+            target.setJwksUrl(patch.getJwksUrl());
+        }
+        if (patch.getSubjectField() != null) {
+            target.setSubjectField(patch.getSubjectField());
+        }
+        if (patch.getDisplayNameField() != null) {
+            target.setDisplayNameField(patch.getDisplayNameField());
+        }
+        if (patch.getUsernameField() != null) {
+            target.setUsernameField(patch.getUsernameField());
+        }
+        if (patch.getEmailField() != null) {
+            target.setEmailField(patch.getEmailField());
+        }
+        if (patch.getAvatarField() != null) {
+            target.setAvatarField(patch.getAvatarField());
+        }
+        if (patch.getUnboundPolicy() != null) {
+            target.setUnboundPolicy(patch.getUnboundPolicy());
+        }
+        if (patch.getIdentityConfigConfirmed() != null) {
+            target.setIdentityConfigConfirmed(patch.getIdentityConfigConfirmed());
+        }
+        if (patch.getEnabled() != null) {
+            target.setEnabled(patch.getEnabled());
+        }
+    }
+
+    private static void validateRequiredFields(SsoConfig config) {
+        if (!StringUtils.hasText(config.getProvider())) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "OIDC/OAuth2 厂商名不能为空");
+        }
+        if (!StringUtils.hasText(config.getName())) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "显示名称不能为空");
+        }
+        if (!StringUtils.hasText(config.getIcon())) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "ICON 不能为空");
+        }
+        if (config.getProtocolType() == null) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "认证协议不能为空");
+        }
+        if (config.getUnboundPolicy() == null) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "未绑定账号处理策略不能为空");
+        }
+        if (config.getIdentityConfigConfirmed() == null) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "请确认外部身份配置");
+        }
+        if (config.getEnabled() == null) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "启用状态不能为空");
+        }
     }
 
     /**

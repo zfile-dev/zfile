@@ -18,7 +18,7 @@ body:
       options:
         - label: 我已查阅 [项目文档](https://docs.zfile.vip)，并搜索过 [现有 Issue](https://github.com/zfile-dev/zfile/issues)，确认没有重复问题。
           required: true
-        - label: 我已尝试升级到 [最新版本](https://github.com/zfile-dev/zfile/releases/latest) 后验证，但问题仍然存在。
+        - label: 已在[最新版本](https://github.com/zfile-dev/zfile/releases/latest)复现，或已在补充信息中说明暂时无法升级的原因。
           required: true
 
   - type: input

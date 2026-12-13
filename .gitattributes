@@ -15,6 +15,3 @@
 *.pdf binary
 *.png binary
 *.zip binary
-
-# 签名覆盖清单依赖原始字节，各平台检出后必须保持 LF 行尾。
-src/test/resources/update-manifest/signed.properties text eol=lf

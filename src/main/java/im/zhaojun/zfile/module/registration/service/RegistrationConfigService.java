@@ -66,6 +66,12 @@ public class RegistrationConfigService {
      *          操作管理员客户端 IP
      */
     public void updateConfig(UpdateRegistrationConfigRequest request, String clientIp) {
+        SystemConfigDTO update = new SystemConfigDTO();
+        applyConfig(request, clientIp, update);
+        systemConfigService.updateSystemConfig(update);
+    }
+
+    private void applyConfig(UpdateRegistrationConfigRequest request, String clientIp, SystemConfigDTO update) {
         if (Boolean.TRUE.equals(request.getRegistrationEmailVerificationEnabled())
                 && !Boolean.TRUE.equals(mailConfigService.getConfigResult().getConfigured())) {
             throw new BizException(ErrorCode.BIZ_MAIL_CONFIG_INVALID);
@@ -88,7 +94,6 @@ public class RegistrationConfigService {
         }
         turnstileVerifyService.verifyConfigIfChanged(currentTurnstile, turnstile,
                 request.getRegistrationTurnstileToken(), clientIp, TURNSTILE_CONFIG_ACTION);
-        SystemConfigDTO update = new SystemConfigDTO();
         update.setRegistrationEnabled(request.getRegistrationEnabled());
         update.setRegistrationEmailVerificationEnabled(request.getRegistrationEmailVerificationEnabled());
         update.setRegistrationInviteRequired(request.getRegistrationInviteRequired());
@@ -103,7 +108,6 @@ public class RegistrationConfigService {
         }
         update.setRegistrationEmailCodeExpireMinutes(request.getRegistrationEmailCodeExpireMinutes());
         update.setRegistrationEmailCodeResendSeconds(request.getRegistrationEmailCodeResendSeconds());
-        systemConfigService.updateSystemConfig(update);
     }
 
     /**

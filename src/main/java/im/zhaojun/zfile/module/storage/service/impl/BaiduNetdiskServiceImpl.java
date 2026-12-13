@@ -459,13 +459,14 @@ public class BaiduNetdiskServiceImpl extends AbstractOAuthRestClientService<Baid
         String dlink = DOWNLOAD_URL_CACHE.get(fullPath, () -> getDlinkByFullPath(fullPath));
 
         HttpServletRequest request = RequestHolder.getRequest();
+        boolean enableRange = isEffectiveEnableRange(param.isEnableRange(), true);
         executeWithTranslate(() -> {
             streamingRestClient().get()
                     // 鉴权拦截器在 query 追加 access_token 并设置 User-Agent: pan.baidu.com，dlink 下载缺少任一项都会被拒绝
                     // dlink 为百度返回的完整 URL, 转 URI 传入避免 RestClient 二次编码(同 fsids 双编码问题)
                     .uri(URI.create(dlink))
                     .headers(headers -> {
-                        if (param.isEnableRange()) {
+                        if (enableRange) {
                             String rangeHeader = request.getHeader(HttpHeaders.RANGE);
                             if (StringUtils.isNotBlank(rangeHeader)) {
                                 headers.set(HttpHeaders.RANGE, rangeHeader);
@@ -473,7 +474,7 @@ public class BaiduNetdiskServiceImpl extends AbstractOAuthRestClientService<Baid
                         }
                     })
                     .exchange((_, clientResponse) -> {
-                        writeDownloadResponse(clientResponse, param.isEnableRange());
+                        writeDownloadResponse(clientResponse, enableRange);
                         return null;
                     });
             return null;

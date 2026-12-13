@@ -2,19 +2,16 @@ package im.zhaojun.zfile.module.config.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckRole;
-import cn.hutool.core.util.StrUtil;
 import com.github.xiaoymin.knife4j.annotations.ApiOperationSupport;
 import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
 import im.zhaojun.zfile.core.exception.core.SystemException;
 import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.core.util.ClientIpUtils;
-import im.zhaojun.zfile.module.config.convert.SystemConfigConvert;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.model.request.*;
 import im.zhaojun.zfile.module.config.model.result.*;
-import im.zhaojun.zfile.module.config.service.AdminConfigValidationService;
-import im.zhaojun.zfile.module.config.service.SiteConfigCustomizer;
+import im.zhaojun.zfile.module.config.service.AdminConfigApplicationService;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
 import im.zhaojun.zfile.module.storage.model.result.TusStorageStatusResult;
 import im.zhaojun.zfile.module.storage.tus.TusStorageInspector;
@@ -50,11 +47,7 @@ public class SettingController {
 
     private final SystemConfigService systemConfigService;
 
-    private final SystemConfigConvert systemConfigConvert;
-
-    private final AdminConfigValidationService adminConfigValidationService;
-
-    private final SiteConfigCustomizer siteConfigCustomizer;
+    private final AdminConfigApplicationService adminConfigApplicationService;
 
     private final HttpServletRequest httpServletRequest;
 
@@ -62,59 +55,56 @@ public class SettingController {
     @Operation(summary = "获取站点设置")
     @GetMapping("/config/site")
     public AjaxJson<SiteConfigResult> getSiteConfig() {
-        SiteConfigResult result = systemConfigConvert.toSiteConfigResult(systemConfigService.getSystemConfig());
-        return AjaxJson.getSuccessData(result);
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getSiteConfig());
     }
 
     @ApiOperationSupport(order = 2)
     @Operation(summary = "获取显示设置")
     @GetMapping("/config/view")
     public AjaxJson<ViewConfigResult> getViewConfig() {
-        return AjaxJson.getSuccessData(systemConfigConvert.toViewConfigResult(systemConfigService.getSystemConfig()));
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getViewConfig());
     }
 
     @ApiOperationSupport(order = 3)
     @Operation(summary = "获取登录与认证设置")
     @GetMapping("/config/security")
     public AjaxJson<SecurityConfigResult> getSecurityConfig() {
-        return AjaxJson.getSuccessData(buildSecurityConfigResult(systemConfigService.getSystemConfig()));
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getSecurityConfig());
     }
 
     @ApiOperationSupport(order = 4)
     @Operation(summary = "获取访客首页设置")
     @GetMapping("/config/guest")
     public AjaxJson<GuestConfigResult> getGuestConfig() {
-        return AjaxJson.getSuccessData(systemConfigConvert.toGuestConfigResult(systemConfigService.getSystemConfig()));
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getGuestConfig());
     }
 
     @ApiOperationSupport(order = 5)
     @Operation(summary = "获取会话设置")
     @GetMapping("/config/session")
     public AjaxJson<SessionConfigResult> getSessionConfig() {
-        return AjaxJson.getSuccessData(systemConfigConvert.toSessionConfigResult(systemConfigService.getSystemConfig()));
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getSessionConfig());
     }
 
     @ApiOperationSupport(order = 6)
     @Operation(summary = "获取访问控制设置")
     @GetMapping("/config/access")
     public AjaxJson<AccessConfigResult> getAccessConfig() {
-        AccessConfigResult result = systemConfigConvert.toAccessConfigResult(systemConfigService.getSystemConfig());
-        result.setCustomClientIpHeaders(ClientIpUtils.normalizeConfiguredHeaders(result.getCustomClientIpHeaders()));
-        return AjaxJson.getSuccessData(result);
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getAccessConfig());
     }
 
     @ApiOperationSupport(order = 7)
     @Operation(summary = "获取直链设置")
     @GetMapping("/config/link")
     public AjaxJson<LinkConfigResult> getLinkConfig() {
-        return AjaxJson.getSuccessData(systemConfigConvert.toLinkConfigResult(systemConfigService.getSystemConfig()));
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getLinkConfig());
     }
 
     @ApiOperationSupport(order = 8)
     @Operation(summary = "获取上传设置")
     @GetMapping("/config/upload")
     public AjaxJson<UploadConfigResult> getUploadConfig() {
-        return AjaxJson.getSuccessData(systemConfigConvert.toUploadConfigResult(systemConfigService.getSystemConfig()));
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getUploadConfig());
     }
 
     @ApiOperationSupport(order = 10)
@@ -122,20 +112,16 @@ public class SettingController {
     @PutMapping("/config/site")
     @DemoDisable
     public AjaxJson<Void> updateSiteSetting(@Valid @RequestBody UpdateSiteSettingRequest settingRequest) {
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(settingRequest);
-        siteConfigCustomizer.beforeSiteSettingUpdate(systemConfigDTO);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateSiteSetting(settingRequest);
         return AjaxJson.getSuccess();
     }
-
 
     @ApiOperationSupport(order = 11)
     @Operation(summary = "修改显示设置")
     @PutMapping("/config/view")
     @DemoDisable
     public AjaxJson<Void> updateViewSetting(@Valid @RequestBody UpdateViewSettingRequest settingRequest) {
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(settingRequest);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateViewSetting(settingRequest);
         return AjaxJson.getSuccess();
     }
 
@@ -144,8 +130,7 @@ public class SettingController {
     @PatchMapping("/config/view")
     @DemoDisable
     public AjaxJson<Void> patchViewSetting(@Valid @RequestBody PatchViewConfigRequest settingRequest) {
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(settingRequest);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.patchViewSetting(settingRequest);
         return AjaxJson.getSuccess();
     }
 
@@ -154,15 +139,7 @@ public class SettingController {
     @PutMapping("/config/security")
     @DemoDisable
     public AjaxJson<Void> updateSecuritySetting(@Valid @RequestBody UpdateSecuritySettingRequest settingRequest) {
-        SystemConfigDTO currentConfig = systemConfigService.getSystemConfig();
-        adminConfigValidationService.verifyLoginTurnstileConfigIfRequired(
-                settingRequest,
-                currentConfig,
-                ClientIpUtils.getClientIp(httpServletRequest)
-        );
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(settingRequest);
-        adminConfigValidationService.applySecuritySensitiveFields(settingRequest, systemConfigDTO);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateSecuritySetting(settingRequest, ClientIpUtils.getClientIp(httpServletRequest));
         return AjaxJson.getSuccess();
     }
 
@@ -170,12 +147,7 @@ public class SettingController {
     @PutMapping("/config/security-page")
     @DemoDisable
     public AjaxJson<Void> updateSecurityPage(@Valid @RequestBody UpdateSecurityPageRequest request) {
-        adminConfigValidationService.validateSessionSetting(request.getSession());
-        adminConfigValidationService.verifyLoginTurnstileConfigIfRequired(request.getSecurity(),
-                systemConfigService.getSystemConfig(), ClientIpUtils.getClientIp(httpServletRequest));
-        SystemConfigDTO config = systemConfigConvert.toSystemConfigDTO(request.getSecurity(), request.getSession());
-        adminConfigValidationService.applySecuritySensitiveFields(request.getSecurity(), config);
-        systemConfigService.updateSystemConfig(config);
+        adminConfigApplicationService.updateSecurityPage(request, ClientIpUtils.getClientIp(httpServletRequest));
         return AjaxJson.getSuccess();
     }
 
@@ -183,9 +155,7 @@ public class SettingController {
     @PutMapping("/config/access-page")
     @DemoDisable
     public AjaxJson<Void> updateAccessPage(@Valid @RequestBody UpdateAccessPageRequest request) {
-        adminConfigValidationService.validateAccessSetting(request.getAccess(), httpServletRequest);
-        SystemConfigDTO config = systemConfigConvert.toSystemConfigDTO(request.getGuest(), request.getAccess());
-        systemConfigService.updateSystemConfig(config);
+        adminConfigApplicationService.updateAccessPage(request, httpServletRequest);
         return AjaxJson.getSuccess();
     }
 
@@ -194,21 +164,16 @@ public class SettingController {
     @PutMapping("/config/link")
     @DemoDisable
     public AjaxJson<Void> updateLinkSetting(@Valid @RequestBody UpdateLinkSettingRequest settingRequest) {
-        adminConfigValidationService.validateLinkSetting(settingRequest);
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(settingRequest);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateLinkSetting(settingRequest);
         return AjaxJson.getSuccess();
     }
-
 
     @ApiOperationSupport(order = 20)
     @Operation(summary = "修改上传设置")
     @PutMapping("/config/upload")
     @DemoDisable
     public AjaxJson<Void> updateTusSetting(@Valid @RequestBody UpdateUploadSettingRequest updateUploadSettingRequest) {
-        adminConfigValidationService.validateUploadSetting(updateUploadSettingRequest, systemConfigService.getSystemConfig());
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(updateUploadSettingRequest);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateUploadSetting(updateUploadSettingRequest);
         return AjaxJson.getSuccess();
     }
 
@@ -274,7 +239,7 @@ public class SettingController {
     @Operation(summary = "获取分享设置")
     @GetMapping("/config/share")
     public AjaxJson<ShareConfigResult> getShareConfig() {
-        return AjaxJson.getSuccessData(systemConfigConvert.toShareConfigResult(systemConfigService.getSystemConfig()));
+        return AjaxJson.getSuccessData(adminConfigApplicationService.getShareConfig());
     }
 
     @ApiOperationSupport(order = 23)
@@ -282,9 +247,7 @@ public class SettingController {
     @PutMapping("/config/share")
     @DemoDisable
     public AjaxJson<Void> updateShareConfig(@Valid @RequestBody UpdateShareConfigRequest settingRequest) {
-        adminConfigValidationService.validateShareSetting(settingRequest);
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(settingRequest);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateShareConfig(settingRequest);
         return AjaxJson.getSuccess();
     }
 
@@ -300,9 +263,7 @@ public class SettingController {
     @PutMapping("/config/dashboard-order")
     @DemoDisable
     public AjaxJson<Void> updateDashboardOrder(@Valid @RequestBody UpdateDashboardOrderRequest settingRequest) {
-        SystemConfigDTO systemConfigDTO = new SystemConfigDTO();
-        systemConfigDTO.setDashboardSectionOrder(settingRequest.getDashboardSectionOrder());
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateDashboardOrder(settingRequest);
         return AjaxJson.getSuccess();
     }
 
@@ -311,8 +272,7 @@ public class SettingController {
     @PutMapping("/config/monitor-setting")
     @DemoDisable
     public AjaxJson<Void> updateMonitorSetting(@Valid @RequestBody UpdateMonitorSettingRequest request) {
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(request);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateMonitorSetting(request);
         return AjaxJson.getSuccess();
     }
 
@@ -321,15 +281,8 @@ public class SettingController {
     @PutMapping("/config/favorite-setting")
     @DemoDisable
     public AjaxJson<Void> updateFavoriteSetting(@Valid @RequestBody UpdateFavoriteSettingRequest request) {
-        SystemConfigDTO systemConfigDTO = systemConfigConvert.toSystemConfigDTO(request);
-        systemConfigService.updateSystemConfig(systemConfigDTO);
+        adminConfigApplicationService.updateFavoriteSetting(request);
         return AjaxJson.getSuccess();
-    }
-
-    private SecurityConfigResult buildSecurityConfigResult(SystemConfigDTO systemConfigDTO) {
-        SecurityConfigResult result = systemConfigConvert.toSecurityConfigResult(systemConfigDTO);
-        result.setLoginTurnstileSecretConfigured(StrUtil.isNotBlank(systemConfigDTO.getLoginTurnstileSecretKey()));
-        return result;
     }
 
 }

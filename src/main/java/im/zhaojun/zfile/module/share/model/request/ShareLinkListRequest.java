@@ -65,7 +65,11 @@ public class ShareLinkListRequest extends PaginationRequest {
     private String ignoreFolderPassword;
 
     public void handleDefaultValue() {
-        normalizePagination();
+        handleDefaultValue(DEFAULT_MAX_LIMIT);
+    }
+
+    public void handleDefaultValue(int maxLimit) {
+        normalizePagination(maxLimit);
         if (StrUtil.isBlank(status)) {
             status = "all";
         }

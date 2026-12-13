@@ -103,7 +103,7 @@ public class ShortLinkManagerController {
     @ApiOperationSupport(order = 5)
     @GetMapping("/link/limit/info")
     @ResponseBody
-    @Operation(summary = "获取直链访问限制信息")
+    @Operation(summary = "查询直链和短链的单 IP 请求计数")
     public AjaxJson<List<CacheInfo<String, Integer>>> getLinkLimitInfo() {
         return AjaxJson.getSuccessData(linkRateLimiterCache.getCacheInfo());
     }

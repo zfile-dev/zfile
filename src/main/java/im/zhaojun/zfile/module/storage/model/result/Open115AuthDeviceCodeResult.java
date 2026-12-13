@@ -1,10 +1,8 @@
 package im.zhaojun.zfile.module.storage.model.result;
 
 import lombok.Data;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 
 @Data
-@RegisterReflectionForBinding
 public class Open115AuthDeviceCodeResult {
 
     private String uid;

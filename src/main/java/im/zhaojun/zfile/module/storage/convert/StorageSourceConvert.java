@@ -1,6 +1,7 @@
 package im.zhaojun.zfile.module.storage.convert;
 
 import im.zhaojun.zfile.module.readme.model.ResolvedReadme;
+import im.zhaojun.zfile.module.storage.model.request.base.PatchStorageSourceFields;
 import im.zhaojun.zfile.module.storage.model.request.base.SaveStorageSourceRequest;
 import im.zhaojun.zfile.module.storage.model.result.StorageSourceAdminResult;
 import im.zhaojun.zfile.module.storage.model.dto.StorageSourceAllParamDTO;
@@ -8,7 +9,10 @@ import im.zhaojun.zfile.module.storage.model.dto.StorageSourceDTO;
 import im.zhaojun.zfile.module.storage.model.result.StorageSourceConfigResult;
 import im.zhaojun.zfile.module.storage.model.result.StorageSourceResult;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
+import org.mapstruct.BeanMapping;
 import org.mapstruct.Mapper;
+import org.mapstruct.MappingTarget;
+import org.mapstruct.NullValuePropertyMappingStrategy;
 import org.mapstruct.ReportingPolicy;
 import org.springframework.stereotype.Component;
 
@@ -69,5 +73,18 @@ public interface StorageSourceConvert {
      * @return  StorageSource 实体
      */
     StorageSource saveRequestToEntity(SaveStorageSourceRequest saveStorageSourceRequest);
+
+    /**
+     * 基于已有存储源 DTO 构造保存请求，用于编辑合并。
+     */
+    SaveStorageSourceRequest dtoToSaveRequest(StorageSourceDTO dto);
+
+    /**
+     * 将局部补丁中的非空字段合并到目标保存请求。
+     */
+    @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+    void applyFields(PatchStorageSourceFields patch, @MappingTarget SaveStorageSourceRequest target);
+
+    StorageSourceAllParamDTO copyAllParam(StorageSourceAllParamDTO source);
 
 }

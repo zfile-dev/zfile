@@ -14,7 +14,6 @@ import im.zhaojun.zfile.core.config.security.model.SaTokenData;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.util.ArrayList;
@@ -335,7 +334,6 @@ public class SaTokenDaoDatabaseJackson implements SaTokenDaoBySessionFollowObjec
     }
 
     @Data
-    @RegisterReflectionForBinding
     private static class StoredObject {
 
         private String className;
