@@ -15,6 +15,8 @@ import lombok.Data;
 @Schema(description = "登录与认证设置请求参数类")
 public class UpdateSecuritySettingRequest {
 
+    private Boolean passwordLoginEnable;
+
     @Schema(title = "是否在首页显示登录入口", example = "true")
     private Boolean showLogin;
 
@@ -27,9 +29,11 @@ public class UpdateSecuritySettingRequest {
     private Boolean loginTurnstileEnable;
 
     @Schema(title = "登录 Turnstile Site Key")
+    @Size(max = 255)
     private String loginTurnstileSiteKey;
 
     @Schema(title = "登录 Turnstile Secret Key")
+    @Size(max = 255)
     private String loginTurnstileSecretKey;
 
     @Schema(title = "是否清空登录 Turnstile Secret Key", example = "false")

@@ -1,10 +1,11 @@
 package im.zhaojun.zfile.module.config.model.request;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import im.zhaojun.zfile.module.config.model.enums.HeaderLayoutEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Pattern;
 import lombok.Data;
-
-import jakarta.validation.constraints.NotBlank;
 
 /**
  * @author zhaojun
@@ -13,8 +14,9 @@ import jakarta.validation.constraints.NotBlank;
 @Schema(description = "站点设置请求参数类")
 public class UpdateSiteSettingRequest {
 
-    @Schema(title = "站点名称", requiredMode = Schema.RequiredMode.REQUIRED, example = "ZFile Site Name")
-    @NotBlank(message = "站点名称不能为空")
+    @Schema(title = "站点名称", example = "ZFile Site Name")
+    @JsonSetter(nulls = Nulls.FAIL)
+    @Pattern(regexp = "(?s).*[^\\p{javaWhitespace}].*", message = "站点名称不能为空")
     private String siteName;
 
     @Schema(title = "强制后端地址", description ="强制指定生成直链，短链，获取回调地址时的地址。", example = "http://xxx.example.com")

@@ -56,7 +56,7 @@ public class OnlyOfficePreviewAvailabilityService {
     public void verify() {
         SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
         String serviceUrl = systemConfig.getOnlyOfficeUrl();
-        String backendUrl = systemConfigService.getAxiosFromDomainOrSetting();
+        String backendUrl = systemConfigService.getOnlyOfficeBackendAddress();
         PreviewAddressAnalyzer.PreviewAddressAssessment assessment = previewAddressAnalyzer.assess(
                 "OnlyOffice",
                 serviceUrl,

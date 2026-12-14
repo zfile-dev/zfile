@@ -99,7 +99,7 @@ public class OnlyOfficeConfigService {
         user.put("name", StringUtils.firstNonNull(currentUser.getNickname(), currentUser.getUsername()));
 
         ObjectNode editorConfig = JsonUtil.createObject();
-        editorConfig.put("callbackUrl", StringUtils.concat(systemConfigService.getAxiosFromDomainOrSetting(), "/onlyOffice/callback"));
+        editorConfig.put("callbackUrl", StringUtils.concat(systemConfigService.getOnlyOfficeBackendAddress(), "/onlyOffice/callback"));
         editorConfig.put("lang", "zh-CN");
         editorConfig.set("user", user);
         jsonObject.set("editorConfig", editorConfig);

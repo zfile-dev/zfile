@@ -19,6 +19,7 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * 系统设置 Service
@@ -30,6 +31,8 @@ import java.util.*;
 public class SystemConfigService {
 
     public static final String CACHE_NAME = "systemConfig";
+
+    private static final ScopedValue<String> DOWNLOAD_BASE_URL = ScopedValue.newInstance();
 
     @Resource
     private SystemConfigMapper systemConfigMapper;
@@ -134,6 +137,9 @@ public class SystemConfigService {
      * @return  后端站点地址
      */
     public String getAxiosFromDomainOrSetting() {
+        if (DOWNLOAD_BASE_URL.isBound()) {
+            return DOWNLOAD_BASE_URL.get();
+        }
         SystemConfigDTO systemConfigDTO = getSystemConfig();
         if (StringUtils.isNotBlank(systemConfigDTO.getForceBackendAddress())) {
             return systemConfigDTO.getForceBackendAddress();
@@ -142,6 +148,22 @@ public class SystemConfigService {
         } else {
             return RequestHolder.getRequestServerAddress();
         }
+    }
+
+    public String getOnlyOfficeBackendAddress() {
+        String baseUrl = getSystemConfig().getOnlyOfficeCallbackBaseUrl();
+        return StringUtils.isNotBlank(baseUrl) ? baseUrl : getAxiosFromDomainOrSetting();
+    }
+
+    // 限定在驱动生成 ZFile 下载链接期间，避免替换存储厂商签发的直链或影响普通浏览。
+    public <T> T withOnlyOfficeDownloadAddress(Supplier<T> lookup) {
+        String baseUrl = getSystemConfig().getOnlyOfficeCallbackBaseUrl();
+        return StringUtils.isBlank(baseUrl) ? lookup.get() : ScopedValue.where(DOWNLOAD_BASE_URL, baseUrl).call(lookup::get);
+    }
+
+    static String frontPageUrl(SystemConfigDTO config, String path) {
+        String domain = config.getFrontDomain();
+        return StringUtils.isBlank(domain) ? path : StringUtils.concat(domain.trim(), path);
     }
 
     /**
@@ -209,7 +231,7 @@ public class SystemConfigService {
         if (StringUtils.isNotBlank(message)) {
             query.put("message", message);
         }
-        return RestClientSupport.appendQueryParams(StringUtils.concat(getRealFrontDomain(), path), query);
+        return RestClientSupport.appendQueryParams(frontPageUrl(getSystemConfig(), path), query);
     }
 
     /**
@@ -217,6 +239,7 @@ public class SystemConfigService {
      */
     public void resetLoginVerifyMode() {
         SystemConfigDTO systemConfigDTO = new SystemConfigDTO();
+        systemConfigDTO.setPasswordLoginEnable(true);
         systemConfigDTO.setLoginCaptchaMode(LoginCaptchaModeEnum.OFF);
         systemConfigDTO.setLoginTurnstileEnable(false);
         systemConfigDTO.setLoginTurnstileSiteKey("");

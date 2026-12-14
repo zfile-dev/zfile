@@ -4,6 +4,7 @@ import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.ClientIpUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
+import im.zhaojun.zfile.core.util.UrlUtils;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.model.request.UpdateAccessSettingRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateLinkSettingRequest;
@@ -24,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.BooleanUtils;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,6 +59,20 @@ public class AdminConfigValidationService {
     private final StorageSourceService storageSourceService;
 
     private final TurnstileVerifyService turnstileVerifyService;
+
+    public String normalizeOnlyOfficeCallbackBaseUrl(String value) {
+        String baseUrl = value.strip();
+        if (baseUrl.isEmpty()) {
+            return "";
+        }
+        URI uri = UrlUtils.parseHttpUri(baseUrl);
+        if (uri == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+                || uri.getRawAuthority().endsWith(":") || uri.getPort() == 0 || uri.getPort() > 65535) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST,
+                    "OnlyOffice 安全回调地址须为有效的 HTTP 或 HTTPS 地址，不能包含凭据、查询参数或锚点");
+        }
+        return StringUtils.trimEndSlashes(baseUrl);
+    }
 
     /**
      * 登录 Turnstile 最终配置发生变化且保持启用时，使用待保存配置校验一次 Token。
@@ -222,11 +238,12 @@ public class AdminConfigValidationService {
                 }
             }
         }
-        // 校验直链前缀长度和格式是否合规
-        String prefix = request.getDirectLinkPrefix();
-        if (prefix == null) {
-            return;
+        if (request.getDirectLinkPrefix() != null) {
+            validateDirectLinkPrefix(request.getDirectLinkPrefix());
         }
+    }
+
+    void validateDirectLinkPrefix(String prefix) {
         if (!ReservedStorageKeywords.isValidPathSegment(prefix)) {
             throw new BizException(ErrorCode.BIZ_DIRECT_LINK_PREFIX_INVALID);
         }

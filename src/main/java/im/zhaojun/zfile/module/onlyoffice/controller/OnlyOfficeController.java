@@ -130,7 +130,7 @@ public class OnlyOfficeController {
         AbstractBaseFileService<?> fileService = storageSourceResolver.getByStorageId(storageId);
         FileItemResult fileInfo;
         try {
-            fileInfo = fileService.getFileItem(originalPath);
+            fileInfo = systemConfigService.withOnlyOfficeDownloadAddress(() -> fileService.getFileItem(originalPath));
             if (fileInfo == null) {
                 throw new BizException(ErrorCode.BIZ_FILE_NOT_EXIST);
             }

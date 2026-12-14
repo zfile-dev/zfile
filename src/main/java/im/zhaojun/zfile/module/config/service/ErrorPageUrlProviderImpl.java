@@ -1,7 +1,6 @@
 package im.zhaojun.zfile.module.config.service;
 
 import im.zhaojun.zfile.core.exception.ErrorPageUrlProvider;
-import im.zhaojun.zfile.core.util.StringUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -38,11 +37,7 @@ public class ErrorPageUrlProviderImpl implements ErrorPageUrlProvider {
 
     @Override
     public String getLoginUrl() {
-        String domain = systemConfigService.getRealFrontDomain();
-        if (StringUtils.isBlank(domain)) {
-            domain = "";
-        }
-        return StringUtils.concat(domain, "/login");
+        return SystemConfigService.frontPageUrl(systemConfigService.getSystemConfig(), "/login");
     }
 
 }

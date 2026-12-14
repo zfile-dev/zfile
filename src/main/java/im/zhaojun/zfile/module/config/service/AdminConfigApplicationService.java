@@ -99,7 +99,12 @@ public class AdminConfigApplicationService {
     }
 
     public void updateViewSetting(UpdateViewSettingRequest request) {
-        systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
+        SystemConfigDTO update = systemConfigConvert.toSystemConfigDTO(request);
+        if (request.getOnlyOfficeCallbackBaseUrl() != null) {
+            update.setOnlyOfficeCallbackBaseUrl(adminConfigValidationService.normalizeOnlyOfficeCallbackBaseUrl(
+                    request.getOnlyOfficeCallbackBaseUrl()));
+        }
+        systemConfigService.updateSystemConfig(update);
     }
 
     public void patchViewSetting(PatchViewConfigRequest request) {
@@ -107,14 +112,7 @@ public class AdminConfigApplicationService {
     }
 
     public void updateSecuritySetting(UpdateSecuritySettingRequest request, String clientIp) {
-        updateSecuritySetting(request, clientIp, false);
-    }
-
-    public void updateSecuritySetting(UpdateSecuritySettingRequest request, String clientIp, boolean partial) {
-        if (!partial || hasTurnstileFields(request)) {
-            adminConfigValidationService.verifyLoginTurnstileConfigIfRequired(
-                    request, systemConfigService.getSystemConfig(), clientIp);
-        }
+        verifySecurityChanges(request, clientIp);
         SystemConfigDTO update = systemConfigConvert.toSystemConfigDTO(request);
         adminConfigValidationService.applySecuritySensitiveFields(request, update);
         systemConfigService.updateSystemConfig(update);
@@ -122,16 +120,15 @@ public class AdminConfigApplicationService {
 
     public void updateSecurityPage(UpdateSecurityPageRequest request, String clientIp) {
         adminConfigValidationService.validateSessionSetting(request.getSession());
-        adminConfigValidationService.verifyLoginTurnstileConfigIfRequired(
-                request.getSecurity(), systemConfigService.getSystemConfig(), clientIp);
+        verifySecurityChanges(request.getSecurity(), clientIp);
         SystemConfigDTO update = systemConfigConvert.toSystemConfigDTO(request.getSecurity(), request.getSession());
         adminConfigValidationService.applySecuritySensitiveFields(request.getSecurity(), update);
         systemConfigService.updateSystemConfig(update);
     }
 
-    public void updateSessionSetting(UpdateSessionConfigRequest request, boolean partial) {
+    public void updateSessionSetting(UpdateSessionConfigRequest request) {
         UpdateSessionConfigRequest toValidate = request;
-        if (partial && (request.getSessionExpireOptions() == null || request.getSessionExpireDefault() == null)) {
+        if (request.getSessionExpireOptions() == null || request.getSessionExpireDefault() == null) {
             SystemConfigDTO current = systemConfigService.getSystemConfig();
             UpdateSessionConfigRequest merged = new UpdateSessionConfigRequest();
             List<Integer> options = request.getSessionExpireOptions() != null
@@ -155,43 +152,47 @@ public class AdminConfigApplicationService {
         systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
     }
 
-    public void updateAccessSetting(UpdateAccessSettingRequest request, HttpServletRequest httpRequest, boolean partial) {
-        adminConfigValidationService.validateAccessBlocklists(request);
-        boolean validateClientIp = !partial
-                || request.getCustomClientIpHeaders() != null
-                || request.getTrustedProxyCidrs() != null;
-        if (validateClientIp) {
-            if (!partial) {
-                adminConfigValidationService.validateClientIpSetting(request, httpRequest);
-            } else {
-                SystemConfigDTO current = systemConfigService.getSystemConfig();
-                UpdateAccessSettingRequest merged = new UpdateAccessSettingRequest();
-                merged.setCustomClientIpHeaders(request.getCustomClientIpHeaders() != null
-                        ? request.getCustomClientIpHeaders()
-                        : current.getCustomClientIpHeaders());
-                merged.setTrustedProxyCidrs(request.getTrustedProxyCidrs() != null
-                        ? request.getTrustedProxyCidrs()
-                        : current.getTrustedProxyCidrs());
-                adminConfigValidationService.validateClientIpSetting(merged, httpRequest);
-                if (request.getCustomClientIpHeaders() != null) {
-                    request.setCustomClientIpHeaders(merged.getCustomClientIpHeaders());
-                }
-                if (request.getTrustedProxyCidrs() != null) {
-                    request.setTrustedProxyCidrs(merged.getTrustedProxyCidrs());
-                }
-            }
-        }
+    public void updateAccessSetting(UpdateAccessSettingRequest request, HttpServletRequest httpRequest) {
+        validateAccessChanges(request, httpRequest);
         systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
     }
 
+    private void validateAccessChanges(UpdateAccessSettingRequest request, HttpServletRequest httpRequest) {
+        boolean headers = request.getCustomClientIpHeaders() != null;
+        boolean proxies = request.getTrustedProxyCidrs() != null;
+        if (headers && proxies) {
+            adminConfigValidationService.validateAccessSetting(request, httpRequest);
+            return;
+        }
+        adminConfigValidationService.validateAccessBlocklists(request);
+        if (!headers && !proxies) {
+            return;
+        }
+
+        // 代理范围和请求头必须联合校验，但只回写本次提交的字段。
+        SystemConfigDTO current = systemConfigService.getSystemConfig();
+        UpdateAccessSettingRequest merged = new UpdateAccessSettingRequest();
+        merged.setCustomClientIpHeaders(headers ? request.getCustomClientIpHeaders() : current.getCustomClientIpHeaders());
+        merged.setTrustedProxyCidrs(proxies ? request.getTrustedProxyCidrs() : current.getTrustedProxyCidrs());
+        adminConfigValidationService.validateClientIpSetting(merged, httpRequest);
+        if (headers) {
+            request.setCustomClientIpHeaders(merged.getCustomClientIpHeaders());
+        } else {
+            request.setTrustedProxyCidrs(merged.getTrustedProxyCidrs());
+        }
+    }
+
     public void updateAccessPage(UpdateAccessPageRequest request, HttpServletRequest httpRequest) {
-        adminConfigValidationService.validateAccessSetting(request.getAccess(), httpRequest);
+        validateAccessChanges(request.getAccess(), httpRequest);
         SystemConfigDTO update = systemConfigConvert.toSystemConfigDTO(request.getGuest(), request.getAccess());
         systemConfigService.updateSystemConfig(update);
     }
 
     public void updateLinkSetting(UpdateLinkSettingRequest request) {
         adminConfigValidationService.validateLinkSetting(request);
+        if (Boolean.TRUE.equals(request.getShowPathLink()) && request.getDirectLinkPrefix() == null) {
+            adminConfigValidationService.validateDirectLinkPrefix(systemConfigService.getSystemConfig().getDirectLinkPrefix());
+        }
         systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
     }
 
@@ -220,12 +221,15 @@ public class AdminConfigApplicationService {
         systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
     }
 
-    private boolean hasTurnstileFields(UpdateSecuritySettingRequest request) {
-        return request.getLoginTurnstileEnable() != null
+    private void verifySecurityChanges(UpdateSecuritySettingRequest request, String clientIp) {
+        if (request.getLoginTurnstileEnable() != null
                 || request.getLoginTurnstileSiteKey() != null
                 || request.getLoginTurnstileSecretKey() != null
                 || request.getClearLoginTurnstileSecretKey() != null
-                || request.getLoginTurnstileToken() != null;
+                || request.getLoginTurnstileToken() != null) {
+            adminConfigValidationService.verifyLoginTurnstileConfigIfRequired(
+                    request, systemConfigService.getSystemConfig(), clientIp);
+        }
     }
 
 }

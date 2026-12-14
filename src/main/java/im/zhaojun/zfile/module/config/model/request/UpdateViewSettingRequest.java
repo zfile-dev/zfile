@@ -5,6 +5,7 @@ import im.zhaojun.zfile.module.config.model.enums.FileClickModeEnum;
 import im.zhaojun.zfile.module.config.model.enums.RootViewModeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 
 /**
@@ -100,6 +101,9 @@ public class UpdateViewSettingRequest {
     @Schema(title = "onlyOffice 在线预览地址", example = "http://office.zfile.vip")
     private String onlyOfficeUrl;
 
+    @Schema(title = "OnlyOffice 安全回调地址", description = "OnlyOffice 访问 ZFile 的基础地址，留空沿用后端地址")
+    private String onlyOfficeCallbackBaseUrl;
+
     @Schema(title = "onlyOffice Secret", example = "YOUR_ONLY_OFFICE_SECRET")
     private String onlyOfficeSecret;
 
@@ -123,9 +127,11 @@ public class UpdateViewSettingRequest {
     private String kkFileViewWatermarkText;
 
     @Schema(title = "默认最大显示文件数", example = "1000")
+    @Min(value = 1, message = "显示文件数量至少为 1")
     private Integer maxShowSize;
 
     @Schema(title = "每次加载更多文件数", example = "50")
+    @Min(value = 1, message = "显示文件数量至少为 1")
     private Integer loadMoreSize;
 
     @Schema(title = "滚动到底部自动加载", example = "false")
