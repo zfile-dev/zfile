@@ -47,6 +47,8 @@ import java.nio.file.Files;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -134,9 +136,24 @@ public class LocalServiceImpl extends AbstractProxyTransferService<LocalParam> {
     }
 
     /** 普通浏览在过滤后统一签发最终链接；其他列举入口保留存储源下载地址。 */
+    @Override
     @FileOperatorCheck(FileOperatorTypeEnum.AVAILABLE)
     public List<FileItemResult> listMetadataForBrowse(BrowseDirectory directory) {
         return listLocalFiles(directory, false, isProxyDownloadEnabled());
+    }
+
+    @FileOperatorCheck(FileOperatorTypeEnum.AVAILABLE)
+    public List<FileItemResult> readFileMetadata(BrowseDirectory directory, List<String> names) {
+        List<FileItemResult> items = new ArrayList<>();
+        for (String name : new LinkedHashSet<>(names)) {
+            FileUtils.checkNameSecurity(name);
+            StoragePath path = new StoragePath(StringUtils.concat(directory.getStoragePath().value(), name));
+            Entry entry = driver().stat(path);
+            if (entry != null && entry.type() == FileTypeEnum.FILE && name.equals(entry.name())) {
+                items.add(toFileItem(entry, directory.getVisiblePath()));
+            }
+        }
+        return items;
     }
 
     private List<FileItemResult> listLocalFiles(BrowseDirectory location, boolean includeUrl, boolean validateProxyPath) {

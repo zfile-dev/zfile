@@ -7,9 +7,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
 
 /**
  * 文件收藏查询服务。
@@ -25,7 +25,7 @@ public class FavoriteQueryService {
     private final FileFavoriteMapper fileFavoriteMapper;
 
     /**
-     * 计算写入收藏记录的绝对路径 MD5。
+     * 收藏写入和按哈希查询共用绝对路径 MD5。
      *
      * @param   absolutePath
      *          存储源根目录下的绝对路径
@@ -39,10 +39,33 @@ public class FavoriteQueryService {
         if (userId == null || storageId == null || paths == null || paths.isEmpty()) {
             return Collections.emptyMap();
         }
+        if (paths.size() > LOOKUP_BATCH_SIZE) {
+            // 多读一条判断收藏是否取全，超限时仍按路径分批查询，避免漏掉后面的命中项。
+            List<FileFavorite> favorites = fileFavoriteMapper.findLimitedByStorage(userId, storageId, LOOKUP_BATCH_SIZE + 1);
+            if (favorites.isEmpty()) {
+                return Collections.emptyMap();
+            }
+            if (favorites.size() <= LOOKUP_BATCH_SIZE) {
+                Map<String, Integer> candidates = new HashMap<>();
+                for (FileFavorite favorite : favorites) {
+                    candidates.put(favorite.getFilePath(), favorite.getId());
+                }
+                Map<String, Integer> matches = new HashMap<>();
+                for (String path : paths) {
+                    Integer id = candidates.get(path);
+                    if (id != null) {
+                        matches.put(path, id);
+                    }
+                }
+                return matches;
+            }
+        }
+
         Map<String, Integer> ids = new HashMap<>();
         for (int start = 0; start < paths.size(); start += LOOKUP_BATCH_SIZE) {
             List<String> batch = paths.subList(start, Math.min(start + LOOKUP_BATCH_SIZE, paths.size()));
-            for (FileFavorite favorite : fileFavoriteMapper.findByAbsolutePaths(userId, storageId, batch)) {
+            List<String> hashes = batch.stream().map(FavoriteQueryService::hashPath).toList();
+            for (FileFavorite favorite : fileFavoriteMapper.findByAbsolutePaths(userId, storageId, batch, hashes)) {
                 ids.put(favorite.getFilePath(), favorite.getId());
             }
         }

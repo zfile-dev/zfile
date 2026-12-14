@@ -22,6 +22,7 @@ import im.zhaojun.zfile.module.storage.model.param.ProxyTransferParam;
 import im.zhaojun.zfile.module.storage.model.param.RestClientParam;
 import im.zhaojun.zfile.module.storage.service.ProxyUploadLimitResolver;
 import im.zhaojun.zfile.module.storage.service.StorageSourceService;
+import im.zhaojun.zfile.module.storage.service.query.model.BrowseDirectory;
 import im.zhaojun.zfile.module.storage.context.StorageContextFlag;
 import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
 import jakarta.annotation.Resource;
@@ -44,6 +45,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -277,6 +279,18 @@ public abstract class AbstractProxyTransferService<P extends ProxyTransferParam>
         String uploadUrl = StringUtils.concat(domain, PROXY_UPLOAD_LINK_PREFIX, storageKey, StringUtils.encodeAllIgnoreSlashes(fullPath));
 
         return RestClientSupport.appendQueryParams(uploadUrl, query);
+    }
+
+    /** 站内临时代理链接会被重写，自定义域名仍由驱动生成原始地址。 */
+    public boolean canDeferPresigning() {
+        return isProxyDownloadEnabled() && StringUtils.isEmpty(param.getDomain()) && isProxyDownloadSignatureRequired();
+    }
+
+    @FileOperatorCheck(FileOperatorTypeEnum.AVAILABLE)
+    public List<FileItemResult> listMetadataForBrowse(BrowseDirectory directory) throws Exception {
+        try (var ignored = StorageContextFlag.METADATA_ONLY.enter()) {
+            return listForBrowse(directory);
+        }
     }
 
     /**

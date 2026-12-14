@@ -11,12 +11,15 @@ import im.zhaojun.zfile.module.readme.model.enums.ReadmePathModeEnum;
 import im.zhaojun.zfile.module.storage.context.StorageSourceContext;
 import im.zhaojun.zfile.module.storage.event.StorageSourceCopyEvent;
 import im.zhaojun.zfile.module.storage.event.StorageSourceDeleteEvent;
+import im.zhaojun.zfile.module.storage.extension.DirectoryListCache;
+import im.zhaojun.zfile.module.storage.service.query.model.BrowseDirectory;
 import im.zhaojun.zfile.module.storage.model.enums.FileTypeEnum;
 import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
 import im.zhaojun.zfile.module.storage.service.StorageRuleMatcher;
 import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
@@ -37,6 +40,10 @@ public class ReadmeConfigService {
 
     @Resource
     private ReadmeConfigCommandService readmeConfigCommandService;
+
+    @Lazy
+    @Resource
+    private DirectoryListCache directoryListCache;
 
     /**
      * @see ReadmeConfigQueryService#findByStorageId(Integer)
@@ -106,9 +113,12 @@ public class ReadmeConfigService {
         if (Boolean.TRUE.equals(compatibilityReadme)) {
             try {
                 AbstractBaseFileService<?> fileService = StorageSourceContext.getByStorageId(storageId);
-                for (FileItemResult item : fileService.fileList(path)) {
+                BrowseDirectory directory = new BrowseDirectory(fileService.getCurrentUserBasePath(), path);
+                DirectoryListCache.Result listing = directoryListCache.list(fileService, directory, () -> fileService.fileList(path));
+                for (FileItemResult item : listing.items()) {
                     if (item.getType() == FileTypeEnum.FILE && "readme.md".equalsIgnoreCase(item.getName())) {
-                        String text = HttpUtil.getTextContent(item.getUrl());
+                        String url = listing.metadataOnly() ? fileService.getDownloadUrl(directory.filePath(item)) : item.getUrl();
+                        String text = HttpUtil.getTextContent(url);
                         return new ResolvedReadme(null, text, ReadmeDisplayModeEnum.BOTTOM,
                                 StringUtils.concat(path, item.getName()));
                     }

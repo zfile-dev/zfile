@@ -26,7 +26,7 @@ package im.zhaojun.zfile.core.util;
 import java.util.Comparator;
 
 /**
- * 类 windows 文件排序算法
+ * 类 windows 文件排序算法。修改为按原字符串下标比较数字段，避免为每次比较复制后缀。
  *
  * @author zhaojun
  */
@@ -34,8 +34,8 @@ public class NaturalOrderComparator implements Comparator<String> {
 
     private static final char ZERO_CHAR = '0';
 
-    private int compareRight(String a, String b) {
-        int bias = 0, ia = 0, ib = 0;
+    private int compareRight(String a, String b, int ia, int ib) {
+        int bias = 0;
 
         // 数字串先比较位数；位数相同时，再使用 bias 中记录的首个不同数字决定大小。
         for (; ; ia++, ib++) {
@@ -103,7 +103,7 @@ public class NaturalOrderComparator implements Comparator<String> {
 
             // Process run of digits
             if (Character.isDigit(ca) && Character.isDigit(cb)) {
-                int bias = compareRight(a.substring(ia), b.substring(ib));
+                int bias = compareRight(a, b, ia, ib);
                 if (bias != 0) {
                     return bias;
                 }

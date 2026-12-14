@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Date;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * 存储源过滤规则 Service
@@ -130,8 +131,13 @@ public class FilterConfigService {
      * @return  是否隐藏
      */
     public boolean checkFileIsHidden(Integer storageId, String fileName) {
-        List<FilterConfig> filterConfigList = findByStorageId(storageId);
-        return testPattern(storageId, filterConfigList, fileName);
+        return prepareHiddenCheck(storageId).test(fileName);
+    }
+
+    /** 搜索单个目录时，过滤条件和读者权限只需读取一次。 */
+    public Predicate<String> prepareHiddenCheck(Integer storageId) {
+        List<FilterConfig> rules = findByStorageId(storageId);
+        return skipFilters(storageId, rules) ? path -> false : path -> matches(storageId, rules, path);
     }
 
 
@@ -160,13 +166,30 @@ public class FilterConfigService {
      * @return  是否禁止下载
      */
     public boolean checkFileIsDisableDownload(Integer storageId, String fileName) {
-        List<FilterConfig> disableDownloadList = findByStorageIdAndMode(storageId, FilterConfigHiddenModeEnum.DISABLE_DOWNLOAD);
-        String filePath = FileUtils.getParentPath(fileName);
-        if (testPattern(storageId, disableDownloadList, fileName)
-                || (StringUtils.isNotEmpty(filePath) && testPattern(storageId, disableDownloadList, filePath))) {
-            return true;
+        return prepareDownloadBlockCheck(storageId).test(fileName);
+    }
+
+    /** 仅在当前读者的一次列表中复用规则，匹配时仍按当前时间检查有效期。 */
+    public Predicate<String> prepareDownloadBlockCheck(Integer storageId) {
+        List<FilterConfig> rules = findByStorageId(storageId);
+        List<FilterConfig> blocked = rules.stream()
+                .filter(rule -> rule.getMode() == FilterConfigHiddenModeEnum.DISABLE_DOWNLOAD).toList();
+        List<FilterConfig> inaccessible = rules.stream()
+                .filter(rule -> rule.getMode() == FilterConfigHiddenModeEnum.INACCESSIBLE).toList();
+        if ((blocked.isEmpty() && inaccessible.isEmpty())
+                || userStorageSourceService.hasCurrentUserStorageOperatorPermission(storageId, FileOperatorTypeEnum.IGNORE_HIDDEN)) {
+            return path -> false;
         }
-        return testPattern(storageId, findByStorageIdAndMode(storageId, FilterConfigHiddenModeEnum.INACCESSIBLE), fileName);
+        return path -> {
+            if (!blocked.isEmpty()) {
+                String parent = FileUtils.getParentPath(path);
+                if (matches(storageId, blocked, path)
+                        || (StringUtils.isNotEmpty(parent) && matches(storageId, blocked, parent))) {
+                    return true;
+                }
+            }
+            return !inaccessible.isEmpty() && matches(storageId, inaccessible, path);
+        };
     }
 
 

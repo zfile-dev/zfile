@@ -34,6 +34,8 @@ public class BrowseListCoreResult {
      */
     private String passwordPattern;
 
+    private boolean deferredUrls;
+
     private Integer operatorUserId;
 
     /**

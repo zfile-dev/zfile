@@ -18,8 +18,7 @@ public class S3MultipartCompleteRequest {
 
     @Schema(description = "已上传分片列表")
     @NotEmpty(message = "parts 不能为空")
-    @Valid
-    private List<CompletedPartDto> parts;
+    private List<@Valid CompletedPartDto> parts;
 
     @Data
     public static class CompletedPartDto {

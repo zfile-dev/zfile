@@ -1,11 +1,9 @@
 package im.zhaojun.zfile.core.util;
 
-import cn.hutool.cache.CacheUtil;
-import cn.hutool.cache.impl.LRUCache;
-import cn.hutool.core.net.URLEncodeUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.core.util.URLUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.util.UriUtils;
 
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -23,8 +21,6 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
     public static final String HTTP = "http";
 
     private static final String PROTOCOL_MARKER = "://";
-
-    private static final LRUCache<String, String> CACHE = CacheUtil.newLRUCache(1000);
 
     /**
      * 移除 URL 中的前后的所有 '/'
@@ -150,43 +146,28 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
             return path;
         }
 
-        return CACHE.get(path, false, () -> {
-            StringBuilder sb = new StringBuilder(path.length());
-            int protocolIndex = path.indexOf(PROTOCOL_MARKER);
-
-            int pathStartIndex = 0;
-
-            // 1. 处理协议部分
-            if (protocolIndex > -1) {
-                // 找到协议名称的实际开始位置
-                int schemeStartIndex = 0;
-                while (schemeStartIndex < protocolIndex && path.charAt(schemeStartIndex) == '/') {
-                    schemeStartIndex++;
-                }
-
-                sb.append(path, schemeStartIndex, protocolIndex);
-                sb.append(PROTOCOL_MARKER);
-
-                pathStartIndex = protocolIndex + PROTOCOL_MARKER.length();
+        int protocol = path.indexOf(PROTOCOL_MARKER);
+        int start = 0;
+        if (protocol >= 0) {
+            while (start < protocol && path.charAt(start) == SLASH_CHAR) {
+                start++;
             }
+        }
+        int pathStart = protocol < 0 ? 0 : protocol + PROTOCOL_MARKER.length();
+        int duplicate = path.indexOf("//", pathStart);
+        if (duplicate < 0) {
+            return path.substring(start);
+        }
 
-            if (pathStartIndex < path.length()) {
-                char lastChar;
-                char firstPathChar = path.charAt(pathStartIndex);
-                sb.append(firstPathChar);
-                lastChar = firstPathChar;
-
-                for (int i = pathStartIndex + 1; i < path.length(); i++) {
-                    char current = path.charAt(i);
-                    if (current != SLASH_CHAR || lastChar != SLASH_CHAR) {
-                        sb.append(current);
-                        lastChar = current;
-                    }
-                }
+        StringBuilder result = new StringBuilder(path.length());
+        result.append(path, start, duplicate + 1);
+        for (int i = duplicate + 2; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c != SLASH_CHAR || path.charAt(i - 1) != SLASH_CHAR) {
+                result.append(c);
             }
-
-            return sb.toString();
-        });
+        }
+        return result.toString();
     }
 
 
@@ -241,6 +222,15 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
      * @return  拼接结果
      */
     public static String concat(String... strs) {
+        if (strs.length == 1 && strs[0] != null && strs[0].startsWith(SLASH)) {
+            return removeDuplicateSlashes(strs[0]);
+        }
+        // 目录列表中的绝对路径和单个文件名通常已经规范化，无需先拼出重复斜杠再去重。
+        if (strs.length == 2 && strs[0] != null && strs[0].startsWith(SLASH) && strs[0].indexOf(':') < 0
+                && !strs[0].contains("//")
+                && !isEmpty(strs[1]) && strs[1].indexOf(SLASH_CHAR) < 0) {
+            return strs[0].endsWith(SLASH) ? strs[0] + strs[1] : strs[0] + SLASH + strs[1];
+        }
         StringBuilder sb = new StringBuilder(SLASH);
         for (int i = 0; i < strs.length; i++) {
             String str = strs[i];
@@ -312,27 +302,16 @@ public class StringUtils extends CharSequenceUtil implements StrPool {
             return str;
         }
 
-        StringBuilder sb = new StringBuilder();
-
-        int prevIndex = -1;
         for (int i = 0; i < str.length(); i++) {
             char c = str.charAt(i);
-            if (c == StringUtils.SLASH_CHAR) {
-                if (prevIndex < i) {
-                    String substring = str.substring(prevIndex + 1, i);
-                    sb.append(URLEncodeUtil.encodeAll(substring));
-                    prevIndex = i;
-                }
-                sb.append(c);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '/' || c == '-' || c == '.' || c == '_' || c == '~') {
+                continue;
             }
-
-            if (i == str.length() - 1 && prevIndex < i) {
-                String substring = str.substring(prevIndex + 1, i + 1);
-                sb.append(URLEncodeUtil.encodeAll(substring));
-            }
+            // 字面量 %2F 会变成 %252F，只有真实的分隔符会被还原。
+            return UriUtils.encode(str, StandardCharsets.UTF_8).replace("%2F", SLASH);
         }
-
-        return sb.toString();
+        return str;
     }
 
 

@@ -28,9 +28,8 @@ public class UploadConflictCheckRequest {
     @Schema(title = "按目录路径传入的密码, key 为目录路径")
     private Map<String, String> pathPasswordMap;
 
-    @Valid
     @NotEmpty(message = "预检文件列表不能为空")
-    private List<Item> items;
+    private List<@Valid Item> items;
 
     /**
      * 单个预检条目.

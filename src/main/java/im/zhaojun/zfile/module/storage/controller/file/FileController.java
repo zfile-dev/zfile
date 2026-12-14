@@ -78,12 +78,15 @@ public class FileController {
                 .path(fileListRequest.getPath())
                 .folderPassword(fileListRequest.getPassword())
                 .foldersOnly(fileListRequest.isFoldersOnly())
+                .deferUrls(fileListRequest.isDeferUrls())
+                .urlNames(fileListRequest.getUrlNames())
                 .orderBy(fileListRequest.getOrderBy())
                 .orderDirection(fileListRequest.getOrderDirection())
                 .rewriteFileUrl(true)
                 .build());
         return AjaxJson.getSuccessData(new FileInfoResult(browseListCoreResult.getFiles(),
-                browseListCoreResult.getPasswordPattern(), browseListCoreResult.getCacheInfo()));
+                browseListCoreResult.getPasswordPattern(), browseListCoreResult.getCacheInfo(),
+                browseListCoreResult.isDeferredUrls()));
     }
 
 

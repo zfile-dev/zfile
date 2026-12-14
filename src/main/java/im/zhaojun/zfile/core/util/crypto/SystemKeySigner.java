@@ -79,8 +79,12 @@ public final class SystemKeySigner {
      * @return  同一 key 始终返回同一实例
      */
     public static SymmetricCrypto aes(String aesHexKey) {
-        return AES_CACHE.computeIfAbsent(aesHexKey,
-                key -> new SymmetricCrypto(SymmetricAlgorithm.AES, HexUtil.decodeHex(key)));
+        return AES_CACHE.computeIfAbsent(aesHexKey, SystemKeySigner::newAes);
+    }
+
+    /** 批量签发链接时每批独占一个实例，避免并发请求在同一把加密锁上逐文件排队。 */
+    public static SymmetricCrypto newAes(String aesHexKey) {
+        return new SymmetricCrypto(SymmetricAlgorithm.AES, HexUtil.decodeHex(aesHexKey));
     }
 
 }

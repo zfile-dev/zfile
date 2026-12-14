@@ -10,11 +10,14 @@ import im.zhaojun.zfile.module.storage.constant.StorageSourceConnectionPropertie
 import im.zhaojun.zfile.module.storage.support.AbstractPooledClientFactory;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.function.Supplier;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 @Slf4j
 public class SFtpClientFactory extends AbstractPooledClientFactory<Sftp> {
+
+    private final Supplier<JSch> clientFactory;
 
     private final String host;
 
@@ -38,6 +41,12 @@ public class SFtpClientFactory extends AbstractPooledClientFactory<Sftp> {
      */
     public SFtpClientFactory(String host, int port, String username, String password, String privateKey, String passphrase,
                              Charset charset, SftpHostKeyVerifier hostKeyVerifier) {
+        this(host, port, username, password, privateKey, passphrase, charset, hostKeyVerifier, JSch::new);
+    }
+
+    SFtpClientFactory(String host, int port, String username, String password, String privateKey, String passphrase,
+                             Charset charset, SftpHostKeyVerifier hostKeyVerifier, Supplier<JSch> clientFactory) {
+        this.clientFactory = clientFactory;
         this.host = host;
         this.port = port;
         this.username = username;
@@ -51,7 +60,7 @@ public class SFtpClientFactory extends AbstractPooledClientFactory<Sftp> {
     @Override
     public Sftp create() throws Exception {
         // 密码登录
-        JSch jsch = new JSch();
+        JSch jsch = clientFactory.get();
         Session session = jsch.getSession(username, host, port);
         session.setTimeout(StorageSourceConnectionProperties.DEFAULT_CONNECTION_TIMEOUT_MILLIS);
         if (StringUtils.isBlank(privateKey)) {
@@ -63,8 +72,14 @@ public class SFtpClientFactory extends AbstractPooledClientFactory<Sftp> {
             }
             jsch.addIdentity(username, privateKey.getBytes(StandardCharsets.UTF_8), null, passphraseBytes);
         }
-        connect(session);
-        Sftp sftp = new Sftp(session, charset, StorageSourceConnectionProperties.DEFAULT_CONNECTION_TIMEOUT_MILLIS);
+        Sftp sftp;
+        try {
+            connect(session);
+            sftp = new Sftp(session, charset, StorageSourceConnectionProperties.DEFAULT_CONNECTION_TIMEOUT_MILLIS);
+        } catch (Exception failure) {
+            session.disconnect();
+            throw failure;
+        }
         if (log.isDebugEnabled()) {
             log.debug("Creating object: {}", sftp);
         }
@@ -90,12 +105,7 @@ public class SFtpClientFactory extends AbstractPooledClientFactory<Sftp> {
             }
             throw e;
         }
-        try {
-            hostKeyVerifier.confirm(check);
-        } catch (BizException e) {
-            session.disconnect();
-            throw e;
-        }
+        hostKeyVerifier.confirm(check);
     }
 
 }

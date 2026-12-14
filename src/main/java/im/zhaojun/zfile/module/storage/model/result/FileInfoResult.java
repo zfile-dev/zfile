@@ -27,4 +27,8 @@ public class FileInfoResult {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private DirectoryCacheInfoResult cache;
 
+    @Schema(title = "未签发链接的文件可用 urlNames 按需获取")
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean deferredUrls;
+
 }

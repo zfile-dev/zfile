@@ -5,6 +5,8 @@ import im.zhaojun.zfile.module.storage.driver.StoragePath;
 import im.zhaojun.zfile.module.storage.extension.FileAccessRules;
 import im.zhaojun.zfile.module.storage.extension.DirectoryListCache;
 import im.zhaojun.zfile.core.util.StringUtils;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.share.model.dto.ShareEntryDTO;
 import im.zhaojun.zfile.module.share.model.enums.ShareEntryTypeEnum;
 import im.zhaojun.zfile.module.share.service.ShareEntryScopeValidator;
@@ -17,6 +19,7 @@ import im.zhaojun.zfile.module.storage.context.StorageContextFlag;
 import im.zhaojun.zfile.module.storage.model.enums.FileTypeEnum;
 import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
 import im.zhaojun.zfile.module.storage.service.FileUrlRedirectHelper;
+import im.zhaojun.zfile.module.storage.service.impl.CloudDrive2ServiceImpl;
 import im.zhaojun.zfile.module.storage.service.impl.LocalServiceImpl;
 import im.zhaojun.zfile.module.storage.service.base.AbstractProxyTransferService;
 import im.zhaojun.zfile.module.storage.service.query.model.BrowseItemAppRequest;
@@ -32,6 +35,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -43,6 +47,10 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class FileQueryAppService {
+
+    private static final int LARGE_DIRECTORY_SIZE = 2000;
+
+    private static final int INITIAL_URL_COUNT = 400;
 
     @Resource
     private BrowseSceneResolver browseSceneResolver;
@@ -104,13 +112,20 @@ public class FileQueryAppService {
 
             fileContext.setFileItemList(systemEntryFilter.filter(fileContext.getFileItemList()));
 
-            if (resolved.getSceneType() == BrowseSceneTypeEnum.NORMAL && !request.isFoldersOnly()) {
+            if (resolved.getSceneType() == BrowseSceneTypeEnum.NORMAL && !request.isFoldersOnly()
+                    && request.getUrlNames() == null) {
                 favoriteStatusEnricher.enrich(resolved.getStorageId(),
                         directory.getAccessRoot(), fileContext.getFileItemList());
             }
 
             Integer userId = resolved.getSceneType() == BrowseSceneTypeEnum.SHARE
                     ? resolved.getOperatorUserId() : ZFileAuthUtil.getCurrentUserId();
+            List<FileItemResult> files = fileContext.getFileItemList();
+            // HLS 播放器同步按名称查找分片，不能省略尚未显示的分片地址。
+            boolean deferred = local != null && request.isDeferUrls() && fileContext.isFileContentAllowed()
+                    && files.size() > LARGE_DIRECTORY_SIZE
+                    && files.stream().noneMatch(item -> item.getName().toLowerCase(Locale.ROOT).endsWith(".m3u8"));
+            List<FileItemResult> toIssue = deferred ? files.subList(0, INITIAL_URL_COUNT) : files;
             if (raw.metadataOnly() && fileContext.isFileContentAllowed()) {
                 var service = resolved.getFileService();
                 if (!rewriteUrls && service instanceof AbstractProxyTransferService<?> proxy && proxy.isProxyDownloadEnabled()) {
@@ -121,7 +136,7 @@ public class FileQueryAppService {
                         }
                     }
                 } else {
-                    fileUrlRedirectHelper.issueMetadataUrls(fileContext.getFileItemList(), resolved.getStorageKey(),
+                    fileUrlRedirectHelper.issueMetadataUrls(toIssue, resolved.getStorageKey(),
                             service, userId, systemConfigService.getAxiosFromDomainOrSetting(), directory);
                 }
             } else if (rewriteUrls && !raw.metadataOnly()) {
@@ -130,12 +145,12 @@ public class FileQueryAppService {
                     fileUrlRedirectHelper.processFileItemUrls(fileContext.getFileItemList(), resolved.getStorageKey(),
                             resolved.getFileService(), userId, backendAddress, directory);
                 } else if (fileContext.isFileContentAllowed()) {
-                    fileUrlRedirectHelper.issueLocalListUrls(fileContext.getFileItemList(), resolved.getStorageKey(),
+                    fileUrlRedirectHelper.issueLocalListUrls(toIssue, resolved.getStorageKey(),
                             local, userId, backendAddress, directory);
                 }
             }
             if (rewriteUrls && resolved.getSceneType() == BrowseSceneTypeEnum.NORMAL) {
-                thumbnailUrlIssuer.issueForList(fileContext.getFileItemList(), resolved.getStorageKey(),
+                thumbnailUrlIssuer.issueForList(toIssue, resolved.getStorageKey(),
                         resolved.getFileService(), userId, directory);
             }
             return BrowseListCoreResult.builder()
@@ -143,7 +158,8 @@ public class FileQueryAppService {
                     .storageId(resolved.getStorageId())
                     .storageKey(resolved.getStorageKey())
                     .path(request.getPath())
-                    .files(fileContext.getFileItemList())
+                    .files(files)
+                    .deferredUrls(deferred)
                     .passwordPattern(fileContext.getPasswordPattern())
                     .operatorUserId(resolved.getOperatorUserId())
                     .build();
@@ -237,6 +253,13 @@ public class FileQueryAppService {
         if (share && !StringUtils.isRootPath(path)) {
             shareEntryScopeValidator.validateFolderPath(resolved.getShareItem(), path);
         }
+        if (request.getUrlNames() != null) {
+            if (local == null || request.isDeferUrls()) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "当前请求不支持按名称补取链接");
+            }
+            // 子集不可写入目录缓存。后续仍走完整的目录密码、隐藏、访问和下载权限规则。
+            return DirectoryListCache.Result.uncached(local.readFileMetadata(directory, request.getUrlNames()));
+        }
         DirectoryListCache.Result raw;
         if (request.isFoldersOnly()) {
             raw = directoryListCache.listFolders(service, directory, () -> {
@@ -245,6 +268,12 @@ public class FileQueryAppService {
                             .filter(item -> item.getType() == FileTypeEnum.FOLDER).toList();
                 }
             });
+        } else if (service instanceof CloudDrive2ServiceImpl cloudDrive && !cloudDrive.isProxyDownloadEnabled()) {
+            // CloudDrive2 直连地址含 API 令牌，列表只签发 ZFile 地址。
+            raw = directoryListCache.list(service, directory, () -> cloudDrive.listMetadataForBrowse(directory)).asMetadataOnly();
+        } else if (local == null && resolved.getSceneType() == BrowseSceneTypeEnum.NORMAL && request.isRewriteFileUrl()
+                && service instanceof AbstractProxyTransferService<?> proxy && proxy.canDeferPresigning()) {
+            raw = directoryListCache.list(service, directory, () -> proxy.listMetadataForBrowse(directory)).asMetadataOnly();
         } else {
             raw = directoryListCache.list(service, directory,
                     () -> local == null ? service.listForBrowse(directory) : local.listMetadataForBrowse(directory));

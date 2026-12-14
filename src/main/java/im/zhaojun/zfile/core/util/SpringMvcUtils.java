@@ -1,15 +1,27 @@
 package im.zhaojun.zfile.core.util;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.util.UrlPathHelper;
 
-import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 
 /**
  * @author zhaojun
  */
 public class SpringMvcUtils {
+
+    // 直接写 Location，避免容器将相对路径补成来自请求 Host 的绝对地址。
+    public static void redirectToErrorPage(HttpServletResponse response, String location) throws IOException {
+        response.resetBuffer();
+        response.setStatus(HttpServletResponse.SC_FOUND);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader(HttpHeaders.LOCATION, location);
+        response.flushBuffer();
+    }
 
     /**
      * 获取请求路径中与当前映射通配部分匹配的内容，返回已解码一次的路径。
