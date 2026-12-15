@@ -15,6 +15,8 @@
                count(c.id) as code_count,
                coalesce(sum(c.used_count), 0) as used_count,
                count(c.id) * b.max_uses_per_code as max_use_count,
+               sum(case when c.revoked = false and c.used_count &lt; b.max_uses_per_code
+                        then b.max_uses_per_code - c.used_count else 0 end) as remaining_uses,
                case
                    when count(c.id) > 0
                        and coalesce(sum(c.used_count), 0) >= count(c.id) * b.max_uses_per_code then 1

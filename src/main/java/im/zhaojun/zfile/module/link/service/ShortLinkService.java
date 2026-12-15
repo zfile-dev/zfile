@@ -2,7 +2,6 @@ package im.zhaojun.zfile.module.link.service;
 
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.core.util.ObjUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.OrderItem;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -10,6 +9,8 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.model.request.PaginationRequest;
+import im.zhaojun.zfile.core.model.request.QueryDateRange;
 import im.zhaojun.zfile.core.util.DateUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.core.util.FileUtils;
@@ -194,7 +195,7 @@ public class ShortLinkService {
 
         Page<ShortLink> page = shortLinkMapper.selectPage(
                 new Page<ShortLink>(request.getPage(), request.getLimit())
-                        .addOrder(OrderItem.desc("create_date")),
+                        .addOrder(OrderItem.desc("create_date"), OrderItem.desc("id")),
                 queryWrapper
         );
         return buildShortLinkResultPage(page, false);
@@ -209,6 +210,7 @@ public class ShortLinkService {
      * @return  管理员短链分页结果
      */
     public Page<ShortLinkResult> getAdminShortLinkList(QueryShortLinkLogRequest request) {
+        request.validatePagination(PaginationRequest.ADMIN_MAX_LIMIT);
         Page<ShortLink> pages = new Page<>(request.getPage(), request.getLimit());
 
         Page<ShortLink> selectResult = shortLinkMapper.selectPage(pages, buildAdminShortLinkQueryWrapper(request));
@@ -273,9 +275,8 @@ public class ShortLinkService {
 
     private LambdaQueryWrapper<ShortLink> buildAdminShortLinkQueryWrapper(QueryShortLinkLogRequest request) {
         LambdaQueryWrapper<ShortLink> queryWrapper = new LambdaQueryWrapper<ShortLink>()
-                .eq(StringUtils.isNotEmpty(request.getStorageId()), ShortLink::getStorageId, request.getStorageId())
-                .ge(ObjUtil.isNotEmpty(request.getDateFrom()), ShortLink::getCreateDate, request.getDateFrom())
-                .le(ObjUtil.isNotEmpty(request.getDateTo()), ShortLink::getCreateDate, request.getDateTo());
+                .eq(StringUtils.isNotEmpty(request.getStorageId()), ShortLink::getStorageId, request.getStorageId());
+        QueryDateRange.days(request.getSearchDate()).applyTo(queryWrapper, ShortLink::getCreateDate);
         LinkListQuerySupport.applyUserFilter(queryWrapper, ShortLink::getUserId, request.getUserId(), request.getUserKeyword());
         applyKeyword(queryWrapper, request.getKeyword());
         return queryWrapper.orderByDesc(ShortLink::getCreateDate, ShortLink::getId);
@@ -300,8 +301,8 @@ public class ShortLinkService {
         applyKeyword(queryWrapper, request.getKeyword());
 
         LinkListQuerySupport.applyStatus(queryWrapper, request.getStatus(), ShortLink::getExpireDate, new Date());
-        LinkListQuerySupport.applyCreateDateRange(queryWrapper, ShortLink::getCreateDate,
-                request.getCreateDateStart(), request.getCreateDateEnd());
+        QueryDateRange.creation(request.getCreateDateStart(), request.getCreateDateEnd())
+                .applyTo(queryWrapper, ShortLink::getCreateDate);
         return queryWrapper;
     }
 

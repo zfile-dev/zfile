@@ -48,7 +48,7 @@ public class DownloadLogController {
      */
     @Operation(summary = "批量上报下载日志")
     @PostMapping("/download/batch")
-    public AjaxJson<Void> reportDownloadLogBatch(@RequestBody @Valid List<ReportDownloadLogRequest> requests) {
+    public AjaxJson<Void> reportDownloadLogBatch(@RequestBody List<@Valid ReportDownloadLogRequest> requests) {
         if (requests == null || requests.isEmpty()) {
             return AjaxJson.getSuccess();
         }

@@ -78,25 +78,4 @@ public final class LinkListQuerySupport {
         queryWrapper.and(wrapper -> wrapper.isNull(expireDateColumn).or().gt(expireDateColumn, now));
     }
 
-    /**
-     * 按创建时间范围追加过滤条件，两端均包含，为 null 的一端不限制。
-     *
-     * @param   queryWrapper
-     *          查询条件
-     *
-     * @param   createDateColumn
-     *          创建时间列
-     *
-     * @param   start
-     *          起始时间
-     *
-     * @param   end
-     *          结束时间
-     */
-    public static <T> void applyCreateDateRange(LambdaQueryWrapper<T> queryWrapper, SFunction<T, Date> createDateColumn,
-                                                @Nullable Date start, @Nullable Date end) {
-        queryWrapper.ge(start != null, createDateColumn, start)
-                .le(end != null, createDateColumn, end);
-    }
-
 }

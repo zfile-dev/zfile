@@ -138,7 +138,7 @@ public enum ErrorCode {
     BIZ_SSO_CONFIG_UNCONFIRMED("42008", "单点登录身份配置尚未确认，请联系管理员", 403),
     BIZ_SSO_AUTH_TRANSACTION_INVALID("42009", "单点登录授权请求无效或已过期，请重新发起", 400),
     BIZ_SSO_IDENTITY_INVALID("42010", "第三方身份验证失败，请重新登录", 401),
-    BIZ_SSO_UNBOUND_REJECTED("42012", "此第三方账号尚未绑定，请联系管理员", 403),
+    BIZ_SSO_UNBOUND_REJECTED("42012", "该外部账号尚未绑定，请联系管理员", 403),
     BIZ_SSO_BINDING_TOKEN_INVALID("42013", "账号绑定凭证无效或已过期，请重新登录", 400),
     BIZ_SSO_SECOND_FACTOR_TOKEN_INVALID("42015", "双因素认证凭证无效或已过期，请重新登录", 400),
     BIZ_REGISTRATION_DISABLED("42016", "当前系统未开放用户注册", 403),
@@ -146,6 +146,8 @@ public enum ErrorCode {
     BIZ_REGISTRATION_INVITE_REQUIRED("42018", "请输入有效的邀请码", 400),
     BIZ_REGISTRATION_EMAIL_EXIST("42020", "该邮箱已被使用", 409),
     BIZ_REGISTRATION_USERNAME_EXIST("42021", "该用户名已被使用", 409),
+
+    BIZ_LOGIN_METHOD_FORBIDDEN("42023", "当前账号不允许使用此登录方式，请尝试其他方式或联系管理员。", 403),
 
     // Passkey 相关错误
     BIZ_PASSKEY_DISABLED("42100", "Passkey 功能未启用", 403),
@@ -211,7 +213,7 @@ public enum ErrorCode {
     BIZ_STORAGE_USER_PERMISSION_PARAM_INVALID("43026", "存储源用户权限参数不合法", 400),
     BIZ_ANONYMOUS_USER_PASSWORD_FORBIDDEN("43027", "匿名用户是未登录访问的虚拟用户，不能修改密码", 403),
     BIZ_SSO_SUBJECT_FIELD_INVALID("43028", "外部账号唯一 ID 字段必须使用服务商保证不可变的账号 ID", 400),
-    BIZ_SSO_BINDING_CONFLICT("43029", "此第三方账号或服务商已绑定其他账号", 409),
+    BIZ_SSO_BINDING_CONFLICT("43029", "该外部账号或服务商已绑定其他账号", 409),
     BIZ_SSO_BINDING_NOT_FOUND("43030", "外部账号绑定不存在或无权操作", 404),
     BIZ_SSO_BINDING_LAST_CREDENTIAL("43031", "解绑后将没有可用登录方式，请先设置密码或绑定其他凭证", 409),
     BIZ_SSO_CONFIG_HAS_BINDINGS("43032", "此单点登录配置仍存在账号绑定，请先撤销绑定", 409),

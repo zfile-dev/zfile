@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.share.model.request;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import im.zhaojun.zfile.module.share.model.dto.ShareEntryDTO;
 import im.zhaojun.zfile.module.share.model.dto.SharePermissionDTO;
 import im.zhaojun.zfile.module.share.model.enums.ShareTypeEnum;
@@ -35,7 +36,8 @@ public class CreateShareLinkRequest {
     @Schema(title = "分享密码（可选）", example = "123456")
     private String password;
 
-    @Schema(title = "过期时间（可选）", example = "2024-12-31T23:59:59")
+    @Schema(title = "过期时间（可选）", example = "2024-12-31 23:59:59")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private Date expireDate;
 
     @Schema(title = "分享类型", example = "FOLDER")

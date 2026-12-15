@@ -148,7 +148,8 @@ public class ShareLinkController {
         if (StringUtils.isBlank(fileInfo.getUrl())) {
             throw new BizException(ErrorCode.BIZ_SHARE_CONTENT_FORBIDDEN);
         }
-        return AjaxJson.getSuccessData(buildShareDownloadUrl(request.getShareKey(), path));
+        return AjaxJson.getSuccessData(buildShareDownloadUrl(systemConfigService.getAxiosFromDomainOrSetting(),
+                request.getShareKey(), path));
     }
 
     /**
@@ -171,7 +172,8 @@ public class ShareLinkController {
             throw new BizException(ErrorCode.BIZ_FILE_NOT_EXIST);
         }
         onlyOfficePreviewAvailabilityService.verify();
-        fileInfo.setUrl(buildShareDownloadUrl(request.getShareKey(), request.getPath()));
+        fileInfo.setUrl(buildShareDownloadUrl(systemConfigService.getOnlyOfficeBackendAddress(),
+                request.getShareKey(), request.getPath()));
 
         String originalPath = request.getPath();
         String basePath = shareLink.getSharePath();
@@ -198,8 +200,8 @@ public class ShareLinkController {
         }
     }
 
-    private String buildShareDownloadUrl(String shareKey, String path) {
-        return StringUtils.trimEndSlashes(systemConfigService.getAxiosFromDomainOrSetting())
+    private String buildShareDownloadUrl(String baseUrl, String shareKey, String path) {
+        return StringUtils.trimEndSlashes(baseUrl)
                 + ShareLinkFormatUtils.buildDownloadPath(shareKey, path, shareDownloadSignService.generate(shareKey, path));
     }
 
@@ -250,13 +252,25 @@ public class ShareLinkController {
 
     @ApiOperationSupport(order = 7)
     @Operation(summary = "取消分享", description = "删除指定的分享链接")
-    @DeleteMapping("/{shareKey}")
+    @DeleteMapping("/by-key/{shareKey}")
     @DemoDisable
     @Parameter(in = ParameterIn.PATH, name = "shareKey", description = "分享链接key", required = true, schema = @Schema(type = "string"))
     @SaCheckLogin
-    public AjaxJson<Boolean> deleteShare(@PathVariable String shareKey) {
+    public AjaxJson<Void> deleteShare(@PathVariable String shareKey) {
         shareLinkService.deleteShareLink(shareKey);
-        return AjaxJson.getSuccessData(true);
+        return AjaxJson.getSuccess();
+    }
+
+    // 旧客户端的单条删除与批量清理共用地址，无法从请求判断这两个名称的删除范围。
+    @Operation(hidden = true)
+    @DeleteMapping("/{shareKey}")
+    @DemoDisable
+    @SaCheckLogin
+    public AjaxJson<Void> deleteLegacyShare(@PathVariable String shareKey) {
+        if ("all".equals(shareKey) || "expired".equals(shareKey)) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "分享删除接口已更新，请刷新页面后重试");
+        }
+        return deleteShare(shareKey);
     }
 
     @ApiOperationSupport(order = 8)
@@ -269,7 +283,7 @@ public class ShareLinkController {
 
     @ApiOperationSupport(order = 9)
     @Operation(summary = "清理过期分享", description = "删除当前登录用户已过期的分享链接")
-    @DeleteMapping("/expired")
+    @DeleteMapping("/cleanup/expired")
     @DemoDisable
     @SaCheckLogin
     public AjaxJson<Integer> deleteExpiredShares() {
@@ -280,7 +294,7 @@ public class ShareLinkController {
 
     @ApiOperationSupport(order = 11)
     @Operation(summary = "清空我的全部分享", description = "删除当前登录用户的全部分享链接（不限是否过期），匿名用户无权操作")
-    @DeleteMapping("/all")
+    @DeleteMapping("/cleanup/all")
     @DemoDisable
     @SaCheckLogin
     public AjaxJson<Integer> deleteAllMyShares() {
