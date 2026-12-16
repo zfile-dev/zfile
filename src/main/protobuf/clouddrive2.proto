@@ -1,0 +1,96 @@
+// Wire-compatible subset of https://www.clouddrive2.com/api/clouddrive.proto (1.2.0).
+syntax = "proto3";
+
+package clouddrive;
+
+option java_package = "im.zhaojun.zfile.module.storage.driver.clouddrive2.rpc";
+option java_multiple_files = true;
+
+import "google/protobuf/timestamp.proto";
+
+service CloudDriveFileSrv {
+  rpc GetSubFiles(ListSubFileRequest) returns (stream SubFilesReply);
+  rpc FindFileByPath(FindFileByPathRequest) returns (CloudDriveFile);
+  rpc GetDownloadUrlPath(GetDownloadUrlPathRequest) returns (DownloadUrlPathInfo);
+  rpc CreateFolder(CreateFolderRequest) returns (CreateFolderResult);
+  rpc RenameFile(RenameFileRequest) returns (FileOperationResult);
+  rpc MoveFile(MoveFileRequest) returns (FileOperationResult);
+  rpc CopyFile(CopyFileRequest) returns (FileOperationResult);
+  rpc DeleteFile(FileRequest) returns (FileOperationResult);
+  rpc CreateFile(CreateFileRequest) returns (CreateFileResult);
+  rpc WriteToFile(WriteFileRequest) returns (WriteFileResult);
+  rpc CloseFile(CloseFileRequest) returns (FileOperationResult);
+}
+
+message CloudDriveFile {
+  string name = 2;
+  int64 size = 4;
+  google.protobuf.Timestamp write_time = 7;
+  bool is_directory = 30;
+}
+
+message ListSubFileRequest { string path = 1; }
+message SubFilesReply { repeated CloudDriveFile sub_files = 1; }
+
+message FindFileByPathRequest {
+  string parent_path = 1;
+  string path = 2;
+}
+
+message GetDownloadUrlPathRequest { string path = 1; }
+message DownloadUrlPathInfo {
+  string download_url_path = 1;
+}
+
+message FileOperationResult {
+  bool success = 1;
+  string error_message = 2;
+}
+
+message CreateFolderRequest {
+  string parent_path = 1;
+  string folder_name = 2;
+}
+
+message CreateFolderResult { FileOperationResult result = 2; }
+message FileRequest { string path = 1; }
+
+message RenameFileRequest {
+  string the_file_path = 1;
+  string new_name = 2;
+}
+
+enum ConflictPolicy {
+  OVERWRITE = 0;
+  RENAME = 1;
+  SKIP = 2;
+}
+
+message MoveFileRequest {
+  repeated string the_file_paths = 1;
+  string dest_path = 2;
+  optional ConflictPolicy conflict_policy = 3;
+}
+
+message CopyFileRequest {
+  repeated string the_file_paths = 1;
+  string dest_path = 2;
+  optional ConflictPolicy conflict_policy = 3;
+}
+
+message CreateFileRequest {
+  string parent_path = 1;
+  string file_name = 2;
+}
+
+message CreateFileResult { uint64 file_handle = 1; }
+
+message WriteFileRequest {
+  uint64 file_handle = 1;
+  uint64 start_pos = 2;
+  uint64 length = 3;
+  bytes buffer = 4;
+}
+
+message WriteFileResult { uint64 bytes_written = 1; }
+message CloseFileRequest { uint64 file_handle = 1; }
