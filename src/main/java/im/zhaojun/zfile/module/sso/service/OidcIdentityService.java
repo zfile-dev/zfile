@@ -105,8 +105,7 @@ public class OidcIdentityService implements ExternalIdentityService {
                 claims.getSubject(),
                 fieldExtractor.display(displaySource, config.getUsernameField()),
                 fieldExtractor.display(displaySource, config.getEmailField()),
-                fieldExtractor.display(displaySource, config.getDisplayNameField()),
-                fieldExtractor.avatar(displaySource, config.getAvatarField())
+                fieldExtractor.display(displaySource, config.getDisplayNameField())
         );
         return new AuthResult(identity, claimsNode, profileNode);
     }

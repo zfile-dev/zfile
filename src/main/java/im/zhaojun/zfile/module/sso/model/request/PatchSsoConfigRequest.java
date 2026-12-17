@@ -10,6 +10,8 @@ import lombok.Data;
 @Data
 public class PatchSsoConfigRequest {
 
+    private String defaultLoginPolicy;
+
     private String provider;
 
     private String name;
@@ -49,8 +51,6 @@ public class PatchSsoConfigRequest {
     private String usernameField;
 
     private String emailField;
-
-    private String avatarField;
 
     private SsoUnboundPolicy unboundPolicy;
 

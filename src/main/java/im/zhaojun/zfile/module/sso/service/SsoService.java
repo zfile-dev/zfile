@@ -198,10 +198,11 @@ public class SsoService {
                     : completeLogin(config, identity);
             return buildFrontRedirectUrl(callbackCode);
         } catch (RuntimeException e) {
-            log.warn("SSO 回调处理失败, provider: {}, stage: CALLBACK, exception: {}",
-                    provider, e.getClass().getSimpleName(), e);
             String failureMessage = LogSanitizer.sanitizeAuditMessage(
                     e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            // HTTP 异常链可能包含凭证接口的原始响应，日志只保留脱敏后的失败原因。
+            log.warn("SSO 回调处理失败, provider: {}, stage: CALLBACK, exception: {}, message: {}",
+                    provider, e.getClass().getSimpleName(), failureMessage);
             auditLogService.fail(AuditLogActionEnum.LOGIN_FAIL, "SSO", config.getId(), provider,
                     "SSO 外部身份认证失败",
                     Map.of("method", "SSO", "stage", "CALLBACK",
@@ -358,6 +359,11 @@ public class SsoService {
         params.put("client_id", config.getClientId());
         params.put("redirect_uri", buildRedirectUri(config.getProvider()));
         params.put("state", transaction.state());
+        if (config.getProtocolType() == SsoProtocolType.DINGTALK) {
+            params.put("scope", DingTalkIdentityService.SCOPE);
+            params.put("prompt", "consent");
+            return DingTalkIdentityService.AUTHORIZE_URL + "?" + RestClientSupport.toQueryParams(params);
+        }
         params.put("scope", config.getScope());
         params.put("code_challenge", authorizationTransactionService.createCodeChallenge(transaction.codeVerifier()));
         params.put("code_challenge_method", "S256");

@@ -3,6 +3,7 @@ package im.zhaojun.zfile.module.sso.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import im.zhaojun.zfile.module.sso.model.entity.UserSsoBinding;
 import im.zhaojun.zfile.module.sso.model.response.UserSsoBindingResponse;
+import im.zhaojun.zfile.module.sso.model.response.UserSsoProvider;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -38,6 +39,8 @@ public interface UserSsoBindingMapper extends BaseMapper<UserSsoBinding> {
      */
     UserSsoBinding findByUserIdAndConfigId(@Param("userId") Integer userId,
                                            @Param("ssoConfigId") Integer ssoConfigId);
+
+    List<UserSsoProvider> listProvidersByUserIds(@Param("userIds") List<Integer> userIds);
 
     /**
      * 查询用户绑定详情。
@@ -99,8 +102,6 @@ public interface UserSsoBindingMapper extends BaseMapper<UserSsoBinding> {
      *          外部邮箱
      * @param   displayName
      *          显示名称
-     * @param   avatar
-     *          头像
      * @param   updatedAt
      *          更新时间
      * @return  更新行数
@@ -109,7 +110,6 @@ public interface UserSsoBindingMapper extends BaseMapper<UserSsoBinding> {
                         @Param("externalUsername") String externalUsername,
                         @Param("externalEmail") String externalEmail,
                         @Param("displayName") String displayName,
-                        @Param("avatar") String avatar,
                         @Param("updatedAt") Date updatedAt);
 
     /**

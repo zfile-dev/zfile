@@ -14,7 +14,8 @@ public enum SsoProtocolType {
 
     OIDC("OIDC"),
     OAUTH2("OAUTH2"),
-    WEWORK("WEWORK");
+    WEWORK("WEWORK"),
+    DINGTALK("DINGTALK");
 
     @EnumValue
     @JsonValue

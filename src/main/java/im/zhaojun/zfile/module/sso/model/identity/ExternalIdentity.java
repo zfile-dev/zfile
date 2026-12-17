@@ -21,8 +21,6 @@ import im.zhaojun.zfile.module.sso.model.enums.SsoProtocolType;
  *          外部邮箱，仅展示
  * @param   displayName
  *          外部显示名称
- * @param   avatar
- *          外部头像
  */
 public record ExternalIdentity(
         Integer ssoConfigId,
@@ -32,7 +30,6 @@ public record ExternalIdentity(
         String subject,
         String externalUsername,
         String externalEmail,
-        String displayName,
-        String avatar
+        String displayName
 ) {
 }

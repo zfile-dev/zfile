@@ -60,6 +60,10 @@ class SsoController {
      *          服务商标识
      * @param   code
      *          授权码
+     * @param   authCode
+     *          兼容 auth_code 参数
+     * @param   dingTalkCode
+     *          钉钉回调授权码
      * @param   state
      *          授权事务 state
      * @return  前端中转页重定向
@@ -69,9 +73,10 @@ class SsoController {
     public RedirectView callback(@PathVariable("provider") String provider,
                                  @RequestParam(value = "code", required = false) String code,
                                  @RequestParam(value = "auth_code", required = false) String authCode,
+                                 @RequestParam(value = "authCode", required = false) String dingTalkCode,
                                  @RequestParam("state") String state) {
         if (code == null) {
-            code = authCode;
+            code = authCode != null ? authCode : dingTalkCode;
         }
         String url = ssoService.callbackHandler(provider, code, state);
 

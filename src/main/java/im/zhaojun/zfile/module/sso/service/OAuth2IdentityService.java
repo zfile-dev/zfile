@@ -77,8 +77,7 @@ public class OAuth2IdentityService implements ExternalIdentityService {
                 subject,
                 fieldExtractor.display(userInfo, config.getUsernameField()),
                 fieldExtractor.display(userInfo, config.getEmailField()),
-                fieldExtractor.display(userInfo, config.getDisplayNameField()),
-                fieldExtractor.avatar(userInfo, config.getAvatarField())
+                fieldExtractor.display(userInfo, config.getDisplayNameField())
         );
         return new AuthResult(identity, userInfo);
     }

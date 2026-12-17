@@ -44,9 +44,6 @@ public class UserSsoBinding implements Serializable {
     @TableField("display_name")
     private String displayName;
 
-    @TableField("avatar")
-    private String avatar;
-
     @TableField("created_at")
     private Date createdAt;
 

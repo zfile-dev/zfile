@@ -66,8 +66,7 @@ public class WeComIdentityService implements ExternalIdentityService {
                 config.getWeworkCorpId(), userId,
                 fieldExtractor.display(userInfo, config.getUsernameField()),
                 fieldExtractor.display(userInfo, config.getEmailField()),
-                fieldExtractor.display(userInfo, config.getDisplayNameField()),
-                fieldExtractor.avatar(userInfo, config.getAvatarField()));
+                fieldExtractor.display(userInfo, config.getDisplayNameField()));
         Map<String, Object> raw = new LinkedHashMap<>();
         raw.put("getuserinfo", sanitize(basicResponse));
         raw.put("getMember", sanitize(memberResponse));

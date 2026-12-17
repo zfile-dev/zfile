@@ -21,6 +21,8 @@ import java.time.Instant;
  *          PKCE verifier
  * @param   nonce
  *          OIDC nonce
+ * @param   licenseDomain
+ *          发起授权时解析的本站域名，仅用于回调时重新校验授权
  * @param   expiresAt
  *          过期时间
  */
@@ -32,6 +34,7 @@ public record SsoAuthorizationTransaction(
         Integer targetUserId,
         String codeVerifier,
         String nonce,
+        String licenseDomain,
         Instant expiresAt
 ) {
 }

@@ -16,14 +16,16 @@ import im.zhaojun.zfile.module.user.model.constant.UserConstant;
 import im.zhaojun.zfile.module.user.model.entity.User;
 import im.zhaojun.zfile.module.user.service.UserCommandService;
 import im.zhaojun.zfile.module.user.service.UserQueryService;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
+import im.zhaojun.zfile.module.user.service.login.UserLoginPolicyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -32,6 +34,10 @@ import java.util.concurrent.ThreadLocalRandom;
 @Service
 @RequiredArgsConstructor
 public class UserSsoBindingTransactionService {
+
+    private final UserLoginPolicyService loginPolicies;
+
+    private static final java.util.regex.Pattern DIRECTORY_LOGIN = java.util.regex.Pattern.compile("[\\p{L}\\p{M}\\p{N}._@+-]+");
 
     private final UserSsoBindingMapper userSsoBindingMapper;
 
@@ -55,6 +61,7 @@ public class UserSsoBindingTransactionService {
     @Transactional(rollbackFor = Exception.class)
     public UserSsoBinding bind(Integer userId, ExternalIdentity identity, String source) {
         User user = validateBindableUser(userId);
+        LoginPolicy.require(user, LoginPolicy.provider(identity.ssoConfigId()));
         UserSsoBinding binding = bindInternal(userId, identity);
         auditLogService.success(AuditLogActionEnum.SSO_BIND, "SSO_BINDING", binding.getId(),
                 identity.provider(), "绑定 SSO 外部账号",
@@ -78,7 +85,8 @@ public class UserSsoBindingTransactionService {
         if (pendingEmail != null && userCommandService.checkDuplicateUsername(null, pendingEmail)) {
             throw new BizException(ErrorCode.BIZ_CONFLICT, "该邮箱已绑定其他 ZFile 账号，请使用绑定已有账号流程。");
         }
-        Integer userId = userCommandService.createSsoJitUser(username, nickname, pendingEmail);
+        Integer userId = userCommandService.createSsoJitUser(username, nickname, pendingEmail,
+                loginPolicies.defaultFor(identity.ssoConfigId()));
         UserSsoBinding binding = bindInternal(userId, identity);
         auditLogService.success(AuditLogActionEnum.SSO_JIT_CREATE, "USER", userId, username,
                 "通过可信 SSO 身份源创建用户",
@@ -105,6 +113,9 @@ public class UserSsoBindingTransactionService {
         }
         if (userSsoBindingMapper.deleteByIdAndUserId(bindingId, userId) != 1) {
             throw new BizException(ErrorCode.BIZ_SSO_BINDING_NOT_FOUND);
+        }
+        if (!adminOperation || UserConstant.ADMIN_ID.equals(userId)) {
+            loginPolicies.requireAccess(userId);
         }
         auditLogService.success(adminOperation ? AuditLogActionEnum.SSO_ADMIN_UNBIND : AuditLogActionEnum.SSO_UNBIND,
                 "SSO_BINDING", bindingId, null, adminOperation ? "管理员强制解绑 SSO 外部账号" : "解绑 SSO 外部账号",
@@ -150,7 +161,6 @@ public class UserSsoBindingTransactionService {
         binding.setExternalUsername(identity.externalUsername());
         binding.setExternalEmail(identity.externalEmail());
         binding.setDisplayName(identity.displayName());
-        binding.setAvatar(identity.avatar());
         binding.setCreatedAt(now);
         binding.setUpdatedAt(now);
         try {
@@ -165,12 +175,14 @@ public class UserSsoBindingTransactionService {
     }
 
     private boolean issuerMatches(ExternalIdentity identity, UserSsoBinding binding) {
-        return identity.protocolType() != SsoProtocolType.OIDC
+        return (identity.protocolType() != SsoProtocolType.OIDC && identity.protocolType() != SsoProtocolType.WEWORK)
                 || Objects.equals(identity.issuer(), binding.getIssuer());
     }
 
     private String generateUniqueUsername(ExternalIdentity identity) {
-        String preferred = normalizeUsername(identity.externalUsername());
+        boolean directory = identity.protocolType() == SsoProtocolType.DINGTALK || identity.protocolType() == SsoProtocolType.WEWORK;
+        String preferred = directory && validDirectoryUsername(identity.externalUsername())
+                ? identity.externalUsername() : normalizeUsername(identity.externalUsername());
         if (StringUtils.isNotBlank(preferred) && !userCommandService.checkDuplicateUsername(null, preferred)) {
             return preferred;
         }
@@ -188,7 +200,12 @@ public class UserSsoBindingTransactionService {
         throw new BizException(ErrorCode.SYSTEM_ERROR, "无法生成可用的 SSO 用户名，请稍后重试");
     }
 
-    private String normalizeUsername(String value) {
+    static boolean validDirectoryUsername(String value) {
+        return value != null && value.length() >= 2 && value.length() <= 255 && !"..".equals(value)
+                && DIRECTORY_LOGIN.matcher(value).matches();
+    }
+
+    static String normalizeUsername(String value) {
         if (StringUtils.isBlank(value)) {
             return null;
         }

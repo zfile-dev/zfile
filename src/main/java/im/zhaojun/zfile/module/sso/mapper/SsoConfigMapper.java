@@ -42,4 +42,8 @@ public interface SsoConfigMapper extends BaseMapper<SsoConfig> {
      */
     int selectNextOrderNum();
 
+    void resetDirectorySchedule(@Param("id") Integer id);
+
+    void deleteDirectoryHistory(@Param("id") Integer id);
+
 }

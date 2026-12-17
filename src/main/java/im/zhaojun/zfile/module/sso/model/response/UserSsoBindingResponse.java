@@ -31,8 +31,6 @@ public class UserSsoBindingResponse {
 
     private String displayName;
 
-    private String avatar;
-
     private Boolean providerEnabled;
 
     private Date createdAt;

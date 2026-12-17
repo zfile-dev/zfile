@@ -10,7 +10,6 @@
         <result column="external_username" property="externalUsername"/>
         <result column="external_email" property="externalEmail"/>
         <result column="display_name" property="displayName"/>
-        <result column="avatar" property="avatar"/>
         <result column="created_at" property="createdAt"/>
         <result column="updated_at" property="updatedAt"/>
         <result column="last_login_at" property="lastLoginAt"/>
@@ -32,6 +31,17 @@
         limit 1
     </select>
 
+    <select id="listProvidersByUserIds" resultType="im.zhaojun.zfile.module.sso.model.response.UserSsoProvider">
+        select b.user_id as userId, c.provider, c.name, (c.enabled AND c.identity_config_confirmed) as enabled, c.id as ssoConfigId
+        from user_sso_binding b
+        join sso_config c on c.id = b.sso_config_id
+        where b.user_id in
+        <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+            #{userId}
+        </foreach>
+        order by b.user_id, c.order_num, c.id
+    </select>
+
     <select id="listDetailsByUserId" resultType="im.zhaojun.zfile.module.sso.model.response.UserSsoBindingResponse">
         select b.id,
                b.user_id as userId,
@@ -43,7 +53,6 @@
                b.external_username as externalUsername,
                b.external_email as maskedEmail,
                b.display_name as displayName,
-               b.avatar,
                c.enabled as providerEnabled,
                b.created_at as createdAt,
                b.last_login_at as lastLoginAt
@@ -80,7 +89,6 @@
         set external_username = coalesce(#{externalUsername}, external_username),
             external_email = coalesce(#{externalEmail}, external_email),
             display_name = coalesce(#{displayName}, display_name),
-            avatar = coalesce(#{avatar}, avatar),
             updated_at = #{updatedAt}
         where id = #{id}
     </update>
