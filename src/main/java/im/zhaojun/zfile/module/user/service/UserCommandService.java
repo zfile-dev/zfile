@@ -2,7 +2,6 @@ package im.zhaojun.zfile.module.user.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import im.zhaojun.zfile.module.storage.cache.ZFileCacheManager;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.StringUtils;
@@ -15,7 +14,9 @@ import im.zhaojun.zfile.module.log.service.AuditLogService;
 import im.zhaojun.zfile.module.log.util.AuditValueFormatter;
 import im.zhaojun.zfile.module.sso.mapper.UserSsoBindingMapper;
 import im.zhaojun.zfile.module.sso.model.entity.UserSsoBinding;
+import im.zhaojun.zfile.module.storage.cache.ZFileCacheManager;
 import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
+import im.zhaojun.zfile.module.user.constant.LoginType;
 import im.zhaojun.zfile.module.user.event.UserCopyEvent;
 import im.zhaojun.zfile.module.user.event.UserDeleteEvent;
 import im.zhaojun.zfile.module.user.mapper.AccountEmailCodeMapper;
@@ -35,6 +36,8 @@ import im.zhaojun.zfile.module.user.model.request.PatchAdminProfileRequest;
 import im.zhaojun.zfile.module.user.model.request.PatchUserRequest;
 import im.zhaojun.zfile.module.user.model.request.SaveUserRequest;
 import im.zhaojun.zfile.module.user.model.request.UpdateUserPwdRequest;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
+import im.zhaojun.zfile.module.user.service.login.UserLoginPolicyService;
 import im.zhaojun.zfile.module.user.util.PasswordVerifyUtils;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -61,6 +64,9 @@ import java.util.Set;
 @Service
 @CacheConfig(cacheNames = UserService.USER_CACHE_KEY)
 public class UserCommandService {
+
+    @Resource
+    private UserLoginPolicyService loginPolicies;
 
     @Resource
     private UserMapper userMapper;
@@ -146,6 +152,19 @@ public class UserCommandService {
 
         User user = new User();
         user.setId(saveUserRequest.getId());
+        String policy = saveUserRequest.getLoginPolicy();
+        boolean policyChanged = policy != null && (oldUser == null || !policy.equals(oldUser.getLoginPolicy()));
+        if (policyChanged) {
+            if (externallyManaged || (!create && UserConstant.VIRTUAL_USER_IDS.contains(user.getId()))) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "此账号不支持修改登录方式");
+            }
+            loginPolicies.validate(policy, false);
+            user.setLoginPolicy(policy);
+        }
+        String effectivePolicy = policy == null && oldUser != null ? oldUser.getLoginPolicy() : policy;
+        if (prepared != null && !LoginPolicy.allows(effectivePolicy, LoginType.PASSWORD)) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "此账号未允许密码登录");
+        }
         if (externallyManaged) {
             user.setUsername(oldUser.getUsername());
             user.setNickname(oldUser.getNickname());
@@ -171,6 +190,12 @@ public class UserCommandService {
             userMapper.insert(user);
         } else {
             userMapper.updateById(user);
+            if (policyChanged) {
+                loginPolicies.changed(user.getId(), policy);
+            } else if (UserConstant.ADMIN_ID.equals(user.getId()) && oldUser != null &&
+                    Boolean.TRUE.equals(oldUser.getEmailVerified()) && Boolean.FALSE.equals(user.getEmailVerified())) {
+                loginPolicies.requireAccess(user.getId());
+            }
         }
         userStorageSourceCommandService.syncByUserId(user.getId(), grants);
         updateAdminLoginRedirectIfNeeded(saveUserRequest.getId(), saveUserRequest.getAdminLoginRedirect());
@@ -221,6 +246,9 @@ public class UserCommandService {
         userAccountIdentifierService.validateAvailable(update.getUsername(), update.getEmail(), userId);
         update.setEnable(patch.getEnable());
         update.setDefaultPermissions(patch.getDefaultPermissions());
+        if (prepared != null) {
+            LoginPolicy.require(oldUser, LoginType.PASSWORD);
+        }
         applyPreparedPassword(update, oldUser, prepared);
 
         String effectiveUsername = update.getUsername() == null ? oldUser.getUsername() : update.getUsername();
@@ -410,6 +438,7 @@ public class UserCommandService {
             throw new BizException(ErrorCode.BIZ_ANONYMOUS_USER_PASSWORD_FORBIDDEN);
         }
         externalAccountPolicy.requireLocallyManaged(id);
+        loginPolicies.requirePassword(user);
 
         if (StringUtils.isNotBlank(user.getPassword()) &&
                 !PasswordVerifyUtils.verify(user.getPassword(), user.getSalt(), updateUserPwdRequest.getOldPassword())) {
@@ -531,6 +560,7 @@ public class UserCommandService {
         checkSystemInstalledForAdminReset();
         User user = requireAdminUser();
         String oldUsername = changeAdminUsername(user, username);
+        user.setLoginPolicy(LoginPolicy.INHERIT);
         user.setPassword(passwordHash);
         user.setSalt(PasswordVerifyUtils.NO_SALT);
         user.setPasswordUpdateTime(new Date());
@@ -599,6 +629,7 @@ public class UserCommandService {
         account.setNickname(copyUserRequest.getToNickname());
         // 邮箱是用户身份标识且具有唯一约束，新用户须重新绑定并验证邮箱；密码历史不继承，修改时间从复制时算起
         account.setEmailVerified(false);
+        account.setLoginPolicy(user.getLoginPolicy());
         account.setPasswordUpdateTime(new Date());
         if (prepared == null) {
             account.setPassword(user.getPassword());
@@ -627,11 +658,13 @@ public class UserCommandService {
      *          新用户昵称
      * @param   pendingEmail
      *          待验证邮箱，可为空
+     * @param   loginPolicy
+     *          已解析到具体应用的登录策略
      * @return  新用户 ID
      */
     @CacheEvict(allEntries = true)
     @Transactional(rollbackFor = Exception.class)
-    public Integer createSsoJitUser(String username, String nickname, String pendingEmail) {
+    public Integer createSsoJitUser(String username, String nickname, String pendingEmail, String loginPolicy) {
         userAccountIdentifierService.validateAvailable(username, null, null);
         if (!User.isEnabled(userMapper.selectById(UserConstant.NEW_USER_TEMPLATE_ID))) {
             throw new BizException(ErrorCode.BIZ_SSO_JIT_DISABLED);
@@ -640,6 +673,7 @@ public class UserCommandService {
         account.setUsername(username);
         account.setNickname(nickname);
         account.setEmailVerified(false);
+        account.setLoginPolicy(loginPolicy);
         account.setPendingEmail(userAccountIdentifierService.normalizeEmail(pendingEmail));
         Integer newUserId = insertFromTemplate(UserConstant.NEW_USER_TEMPLATE_ID, account).getId();
         auditLogService.success(AuditLogActionEnum.USER_CREATE, "USER", newUserId, username,
@@ -704,11 +738,40 @@ public class UserCommandService {
         AuditValueFormatter.addChange(changes, "enable", userValue(oldUser, User::getEnable), newUser.getEnable());
         AuditValueFormatter.addChange(changes, "defaultPermissions", sortedPermissions(oldUser),
                 sortedPermissions(newUser));
+        if (newUser.getLoginPolicy() != null) {
+            AuditValueFormatter.addChange(changes, "loginPolicy", userValue(oldUser, User::getLoginPolicy), newUser.getLoginPolicy());
+        }
         if (passwordChanged) {
             changes.add(AuditValueFormatter.buildChange("password",
                     oldUser == null ? null : oldUser.getPassword(), newUser.getPassword()));
         }
         return AuditValueFormatter.buildChangeDetail(changes);
+    }
+
+    @CacheEvict(allEntries = true)
+    @Transactional(rollbackFor = Exception.class)
+    public void updateLoginPolicies(List<Integer> ids, String policy) {
+        loginPolicies.validate(policy, false);
+        for (Integer id : new HashSet<>(ids)) {
+            if (UserConstant.VIRTUAL_USER_IDS.contains(id) || UserConstant.ADMIN_ID.equals(id)) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "批量修改不支持管理员、匿名用户和模板");
+            }
+            externalAccountPolicy.requireLocallyManaged(id);
+            User user = userMapper.selectById(id);
+            if (user == null) {
+                throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
+            }
+            if (policy.equals(user.getLoginPolicy())) {
+                continue;
+            }
+            if (userMapper.update(null, Wrappers.<User>lambdaUpdate().eq(User::getId, id)
+                    .set(User::getLoginPolicy, policy)) != 1) {
+                throw new BizException(ErrorCode.BIZ_CONFLICT, "用户已变更，请重新加载");
+            }
+            loginPolicies.changed(id, policy);
+            auditLogService.success(AuditLogActionEnum.USER_UPDATE, "USER", id, user.getUsername(),
+                    "调整登录方式", Map.of("loginPolicy", policy));
+        }
     }
 
     private Map<String, Object> passwordChangeDetail() {

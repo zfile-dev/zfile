@@ -1,19 +1,21 @@
 package im.zhaojun.zfile.module.user.service;
 
 import cn.hutool.core.util.StrUtil;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.exception.core.SystemException;
 import im.zhaojun.zfile.core.util.json.JsonUtil;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
+import im.zhaojun.zfile.module.user.constant.LoginType;
 import im.zhaojun.zfile.module.user.model.entity.User;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
 import im.zhaojun.zfile.module.user.util.PasswordVerifyUtils;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -143,7 +145,12 @@ public class PasswordPolicyService {
         if (user == null || StrUtil.isBlank(user.getPassword())) {
             return false;
         }
-        Integer days = getConfig().getPasswordExpireDays();
+        SystemConfigDTO config = getConfig();
+        if (Boolean.FALSE.equals(config.getPasswordLoginEnable())
+                || !LoginPolicy.allows(user.getLoginPolicy(), LoginType.PASSWORD)) {
+            return false;
+        }
+        Integer days = config.getPasswordExpireDays();
         if (days == null || days < 0 || days > 3650) {
             throw new SystemException(ErrorCode.SYSTEM_ERROR.getCode(), "密码过期天数配置无效: " + days);
         }

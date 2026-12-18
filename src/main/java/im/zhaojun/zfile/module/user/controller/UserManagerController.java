@@ -7,6 +7,8 @@ import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
 import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.module.user.model.entity.User;
+import im.zhaojun.zfile.module.user.model.request.BatchLoginPolicyRequest;
+import im.zhaojun.zfile.module.user.model.request.BatchUserPermissionRequest;
 import im.zhaojun.zfile.module.user.model.request.CheckUserDuplicateRequest;
 import im.zhaojun.zfile.module.user.model.request.CopyUserRequest;
 import im.zhaojun.zfile.module.user.model.request.QueryUserRequest;
@@ -16,16 +18,17 @@ import im.zhaojun.zfile.module.user.model.response.UserOptionResponse;
 import im.zhaojun.zfile.module.user.model.result.PasskeyInfoResult;
 import im.zhaojun.zfile.module.user.model.result.TwoFAStatusResult;
 import im.zhaojun.zfile.module.user.service.User2FAService;
-import im.zhaojun.zfile.module.user.service.UserPasskeyService;
 import im.zhaojun.zfile.module.user.service.UserCommandService;
+import im.zhaojun.zfile.module.user.service.UserPasskeyService;
 import im.zhaojun.zfile.module.user.service.UserService;
+import im.zhaojun.zfile.module.user.service.UserStorageSourceService;
 import im.zhaojun.zfile.module.user.service.login.PasswordTransferCryptoService;
-import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
-import jakarta.annotation.Resource;
 import java.util.Collection;
 import java.util.List;
 
@@ -46,6 +49,9 @@ public class UserManagerController {
     private UserService userService;
 
     @Resource
+    private UserStorageSourceService userStorageSourceService;
+
+    @Resource
     private UserCommandService userCommandService;
 
     @Resource
@@ -64,6 +70,22 @@ public class UserManagerController {
     public AjaxJson<Collection<UserDetailResponse>> list(@ModelAttribute QueryUserRequest queryObj) {
         List<UserDetailResponse> userList = userService.listUserDetail(queryObj);
         return AjaxJson.getSuccessData(userList);
+    }
+
+    @PostMapping("/user/login-policy/batch")
+    @DemoDisable
+    @Operation(summary = "批量调整登录方式")
+    public AjaxJson<Void> batchLoginPolicy(@Valid @RequestBody BatchLoginPolicyRequest request) {
+        userCommandService.updateLoginPolicies(request.userIds(), request.loginPolicy());
+        return AjaxJson.getSuccess();
+    }
+
+    @PostMapping("/user/permissions/batch")
+    @DemoDisable
+    @Operation(summary = "批量调整用户在指定存储源上的操作权限")
+    public AjaxJson<Void> batchPermissions(@Valid @RequestBody BatchUserPermissionRequest request) {
+        userStorageSourceService.batchChangePermissions(request);
+        return AjaxJson.getSuccess();
     }
 
     @GetMapping("/user/options")

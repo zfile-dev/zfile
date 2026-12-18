@@ -64,6 +64,9 @@ public class LoginParameterEnricher {
         if (loginParameter == null) {
             return null;
         }
+        if (loginType != null && !loginType.isBlank()) {
+            loginParameter.setTerminalExtra(EXTRA_LOGIN_TYPE, loginType);
+        }
         try {
             String clientIp = ClientIpUtils.getClientIp();
             if (clientIp != null) {
@@ -75,9 +78,6 @@ public class LoginParameterEnricher {
                 loginParameter.setTerminalExtra(EXTRA_UA, userAgent);
             }
             loginParameter.setTerminalExtra(EXTRA_LOGIN_TIME, System.currentTimeMillis());
-            if (loginType != null && !loginType.isBlank()) {
-                loginParameter.setTerminalExtra(EXTRA_LOGIN_TYPE, loginType);
-            }
         } catch (Exception e) {
             log.warn("登录终端元数据采集失败，已跳过", e);
         }

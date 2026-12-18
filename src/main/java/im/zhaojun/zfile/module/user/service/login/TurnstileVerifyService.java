@@ -4,7 +4,6 @@ import tools.jackson.databind.JsonNode;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.exception.core.SystemException;
-import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.core.util.json.JsonUtil;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
@@ -12,6 +11,7 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 /**
  * Cloudflare Turnstile 校验服务。
@@ -63,14 +63,7 @@ public class TurnstileVerifyService {
         if (!updated.enabled() || updated.equals(current)) {
             return;
         }
-        try {
-            verify(updated.siteKey(), updated.secretKey(), turnstileToken, clientIp, expectedAction);
-        } catch (BizException e) {
-            if (ErrorCode.BIZ_TURNSTILE_VERIFY_FAILED.getCode().equals(e.getCode())) {
-                throw new BizException(ErrorCode.BIZ_LOGIN_TURNSTILE_CONFIG_VERIFY_FAILED, e);
-            }
-            throw e;
-        }
+        verify(updated.siteKey(), updated.secretKey(), turnstileToken, clientIp, expectedAction, true);
     }
 
     public record TurnstileConfig(boolean enabled, String siteKey, String secretKey) {
@@ -93,47 +86,130 @@ public class TurnstileVerifyService {
      */
     public void verify(String siteKey, String secretKey, String turnstileToken,
                        String clientIp, String expectedAction) {
+        verify(siteKey, secretKey, turnstileToken, clientIp, expectedAction, false);
+    }
+
+    private void verify(String siteKey, String secretKey, String turnstileToken,
+                        String clientIp, String expectedAction, boolean configuring) {
         if (StringUtils.isBlank(secretKey) || StringUtils.isBlank(siteKey)) {
             log.error("Turnstile 配置无效，siteKey 或 secretKey 为空");
             throw new BizException(ErrorCode.BIZ_TURNSTILE_CONFIG_INVALID);
         }
         if (StringUtils.isBlank(turnstileToken)) {
             log.warn("Turnstile 校验失败，缺少 token，clientIp={}", clientIp);
-            throw new BizException(ErrorCode.BIZ_TURNSTILE_VERIFY_FAILED);
+            throw Failure.INVALID_RESPONSE.exception(configuring, null);
         }
 
-        String responseBody;
+        String body;
+        RestClientResponseException badRequest = null;
         try {
-            responseBody = turnstileClient.verify(secretKey, turnstileToken, clientIp);
+            body = turnstileClient.verify(secretKey, turnstileToken, clientIp);
+        } catch (RestClientResponseException e) {
+            // Siteverify 也会用 HTTP 400 返回校验结果。只识别明确的失败原因，不能据此放行。
+            if (e.getStatusCode().value() != 400) {
+                log.error("Turnstile 远程校验失败，clientIp={}, status={}", clientIp, e.getStatusCode());
+                throw Failure.UNAVAILABLE.exception(configuring, e);
+            }
+            badRequest = e;
+            body = e.getResponseBodyAsString();
         } catch (RestClientException e) {
             log.error("Turnstile 远程校验失败，clientIp={}", clientIp, e);
-            throw new SystemException(ErrorCode.SYSTEM_TURNSTILE_UNAVAILABLE, e);
+            throw Failure.UNAVAILABLE.exception(configuring, e);
         }
 
-        JsonNode responseNode = JsonUtil.parseNode(responseBody);
-        if (responseNode == null) {
-            log.error("Turnstile 返回空响应，clientIp={}", clientIp);
-            throw new SystemException(ErrorCode.SYSTEM_TURNSTILE_UNAVAILABLE);
+        JsonNode response;
+        try {
+            response = JsonUtil.parseNode(body);
+        } catch (RuntimeException e) {
+            log.error("Turnstile 响应无法解析，clientIp={}", clientIp);
+            throw Failure.UNAVAILABLE.exception(configuring, badRequest == null ? e : badRequest);
+        }
+        if (response == null || !response.path("success").isBoolean()) {
+            log.error("Turnstile 返回空响应或缺少校验结果，clientIp={}", clientIp);
+            throw Failure.UNAVAILABLE.exception(configuring, badRequest);
+        }
+        if (!response.path("success").asBoolean()) {
+            Failure failure = Failure.fromCodes(response.path("error-codes"));
+            if (badRequest != null && failure == Failure.UNSPECIFIED) {
+                failure = Failure.UNAVAILABLE;
+            }
+            if (failure.error == ErrorCode.SYSTEM_TURNSTILE_UNAVAILABLE) {
+                log.error("Turnstile 远程校验失败，clientIp={}, reason={}", clientIp, failure);
+            } else {
+                log.warn("Turnstile 校验失败，clientIp={}, reason={}", clientIp, failure);
+            }
+            throw failure.exception(configuring, badRequest);
+        }
+        if (badRequest != null) {
+            log.error("Turnstile HTTP 状态与校验结果不一致，clientIp={}", clientIp);
+            throw Failure.UNAVAILABLE.exception(configuring, badRequest);
+        }
+        String action = response.path("action").asText("");
+        if (StringUtils.isNotBlank(action) && !StringUtils.equals(action, expectedAction)) {
+            log.warn("Turnstile 验证场景不匹配，clientIp={}, expectedAction={}", clientIp, expectedAction);
+            throw Failure.ACTION_MISMATCH.exception(configuring, null);
+        }
+        log.debug("Turnstile 校验通过，clientIp={}, action={}", clientIp, expectedAction);
+    }
+
+    private enum Failure {
+
+        INVALID_SECRET(ErrorCode.BIZ_TURNSTILE_CONFIG_INVALID, "Turnstile Secret Key 无效或已过期，请重新填写当前站点的 Secret Key 后保存"),
+        MISSING_SECRET(ErrorCode.BIZ_TURNSTILE_CONFIG_INVALID, "缺少 Secret Key，请填写当前 Turnstile 站点的 Secret Key 后保存"),
+        INVALID_RESPONSE(ErrorCode.BIZ_TURNSTILE_VERIFY_FAILED, "验证结果无效，请重新完成人机验证后保存"),
+        EXPIRED_RESPONSE(ErrorCode.BIZ_TURNSTILE_VERIFY_FAILED, "验证结果已过期或已使用，请重新完成人机验证后保存"),
+        ACTION_MISMATCH(ErrorCode.BIZ_TURNSTILE_VERIFY_FAILED, "Turnstile 验证场景不匹配，请刷新设置页面后重新验证"),
+        UNSPECIFIED(ErrorCode.BIZ_TURNSTILE_VERIFY_FAILED, ErrorCode.BIZ_LOGIN_TURNSTILE_CONFIG_VERIFY_FAILED.getMessage()),
+        BAD_REQUEST(ErrorCode.SYSTEM_TURNSTILE_UNAVAILABLE, "Cloudflare 无法识别校验请求，请重试。若持续失败，请查看 ZFile 日志"),
+        INTERNAL_ERROR(ErrorCode.SYSTEM_TURNSTILE_UNAVAILABLE, "Cloudflare 校验服务内部错误，请稍后重试"),
+        UNAVAILABLE(ErrorCode.SYSTEM_TURNSTILE_UNAVAILABLE, "Turnstile 校验服务暂时不可用，请稍后重试。若持续失败，请检查服务器网络和 ZFile 日志");
+
+        private final ErrorCode error;
+
+        private final String adminMessage;
+
+        Failure(ErrorCode error, String adminMessage) {
+            this.error = error;
+            this.adminMessage = adminMessage;
         }
 
-        boolean success = responseNode.path("success").asBoolean(false);
-        String action = responseNode.path("action").asText("");
-        if (!success || (StringUtils.isNotBlank(action) && !StringUtils.equals(action, expectedAction))) {
-            log.warn("Turnstile 校验失败，clientIp={}, action={}, errorCodes={}, token={}",
-                    clientIp,
-                    action,
-                    responseNode.path("error-codes"),
-                    LogSanitizer.maskToken(turnstileToken));
-            throw new BizException(ErrorCode.BIZ_TURNSTILE_VERIFY_FAILED);
+        private RuntimeException exception(boolean configuring, Throwable cause) {
+            if (error == ErrorCode.SYSTEM_TURNSTILE_UNAVAILABLE) {
+                return configuring
+                        ? new SystemException(error.getCode(), adminMessage, cause)
+                        : new SystemException(error, cause);
+            }
+            BizException failure = new BizException(error, cause);
+            return configuring
+                    ? new BizException(ErrorCode.BIZ_LOGIN_TURNSTILE_CONFIG_VERIFY_FAILED, adminMessage, failure)
+                    : failure;
         }
 
-        if (log.isDebugEnabled()) {
-            log.debug("Turnstile 校验通过，clientIp={}, action={}, hostname={}, token={}",
-                    clientIp,
-                    action,
-                    responseNode.path("hostname").asText(""),
-                    LogSanitizer.maskToken(turnstileToken));
+        private static Failure fromCodes(JsonNode codes) {
+            if (codes.isMissingNode() || (codes.isArray() && codes.isEmpty())) {
+                return UNSPECIFIED;
+            }
+            if (!codes.isArray()) {
+                return UNAVAILABLE;
+            }
+            Failure failure = UNAVAILABLE;
+            for (JsonNode code : codes) {
+                switch (code.asText("")) {
+                    case "invalid-input-secret" -> {
+                        return INVALID_SECRET;
+                    }
+                    case "missing-input-secret" -> {
+                        return MISSING_SECRET;
+                    }
+                    case "timeout-or-duplicate" -> failure = EXPIRED_RESPONSE;
+                    case "invalid-input-response", "missing-input-response" -> failure = INVALID_RESPONSE;
+                    case "internal-error" -> failure = INTERNAL_ERROR;
+                    case "bad-request" -> failure = BAD_REQUEST;
+                }
+            }
+            return failure;
         }
+
     }
 
 }

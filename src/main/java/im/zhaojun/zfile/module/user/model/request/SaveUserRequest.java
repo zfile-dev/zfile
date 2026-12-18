@@ -10,6 +10,8 @@ import java.util.Set;
 @Data
 public class SaveUserRequest {
 
+    private String loginPolicy;
+
     @Schema(title="用户 id")
     private Integer id;
 

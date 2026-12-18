@@ -1,21 +1,26 @@
 package im.zhaojun.zfile.module.user.service;
 
-import im.zhaojun.zfile.core.util.ClientIpUtils;
 import com.yubico.webauthn.*;
 import com.yubico.webauthn.data.*;
 import com.yubico.webauthn.exception.RegistrationFailedException;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.util.ClientIpUtils;
 import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
 import im.zhaojun.zfile.module.log.service.AuditLogService;
+import im.zhaojun.zfile.module.user.constant.LoginType;
 import im.zhaojun.zfile.module.user.mapper.UserPasskeyMapper;
+import im.zhaojun.zfile.module.user.model.constant.UserConstant;
 import im.zhaojun.zfile.module.user.model.entity.User;
 import im.zhaojun.zfile.module.user.model.entity.UserPasskey;
 import im.zhaojun.zfile.module.user.model.request.PasskeyRegisterRequest;
 import im.zhaojun.zfile.module.user.model.result.PasskeyCredentialCreationOptionsResult;
 import im.zhaojun.zfile.module.user.model.result.PasskeyInfoResult;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
 import im.zhaojun.zfile.module.user.service.login.PasskeyLoginService;
+import im.zhaojun.zfile.module.user.service.login.UserLoginPolicyService;
+import jakarta.annotation.Resource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,6 +42,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class UserPasskeyService {
+
+    @Resource
+    private UserLoginPolicyService loginPolicies;
 
     /**
      * 单用户最大绑定 Passkey 数量
@@ -70,6 +78,7 @@ public class UserPasskeyService {
         if (user == null) {
             throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
         }
+        LoginPolicy.require(user, LoginType.PASSKEY);
 
         int currentCount = userPasskeyMapper.countByUserId(userId);
         if (currentCount >= MAX_PASSKEY_PER_USER) {
@@ -134,6 +143,7 @@ public class UserPasskeyService {
         if (user == null) {
             throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
         }
+        LoginPolicy.require(user, LoginType.PASSKEY);
 
         Optional<PublicKeyCredentialCreationOptions> cachedOptions =
                 passkeyRelyingPartyService.getAndRemoveRegistrationChallenge(request.getChallenge());
@@ -221,6 +231,9 @@ public class UserPasskeyService {
             throw new BizException(ErrorCode.BIZ_PASSKEY_NOT_FOUND);
         }
 
+        if (UserConstant.ADMIN_ID.equals(userId)) {
+            loginPolicies.requireAccess(userId);
+        }
         String clientIp = ClientIpUtils.getRequiredClientIp();
         log.info("用户 {} 删除 Passkey，凭证ID: {}，IP: {}",
                 user != null ? user.getUsername() : userId, credentialId, clientIp);

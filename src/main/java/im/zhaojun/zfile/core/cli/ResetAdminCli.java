@@ -67,6 +67,7 @@ public final class ResetAdminCli {
 
             if ("0".equals(code)) {
                 out.println("✓ 管理员登录信息已重置");
+                out.println("    已开启全站密码登录，管理员登录方式已恢复为跟随系统。请登录后核对登录安全设置。");
                 out.println("    用户名: " + username);
                 if (generated) {
                     out.println("    新密码: " + password);
@@ -127,6 +128,7 @@ public final class ResetAdminCli {
 
     private static void printUsage(PrintStream out) {
         out.println("""
+                本操作会开启全站密码登录，并将管理员的登录方式恢复为跟随系统。
                 用法: zfile reset-admin [选项]
                   -u, --username <名称>    新管理员用户名 (默认 admin)
                       --password-stdin   从标准输入读取新密码 (省略则生成随机强密码并打印)

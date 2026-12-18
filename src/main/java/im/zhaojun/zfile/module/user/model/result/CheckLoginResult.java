@@ -8,6 +8,8 @@ import java.io.Serializable;
 @Data
 public class CheckLoginResult implements Serializable {
 
+    private String loginPolicy;
+
     private static final long serialVersionUID = 1L;
 
     private Boolean isLogin;

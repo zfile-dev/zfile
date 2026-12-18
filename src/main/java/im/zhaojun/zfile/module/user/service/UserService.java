@@ -9,6 +9,7 @@ import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
 import im.zhaojun.zfile.module.sso.mapper.UserSsoBindingMapper;
+import im.zhaojun.zfile.module.sso.model.response.UserSsoProvider;
 import im.zhaojun.zfile.module.storage.service.StorageSourceCapabilityService;
 import im.zhaojun.zfile.module.user.mapper.UserMapper;
 import im.zhaojun.zfile.module.user.mapper.UserPasskeyMapper;
@@ -19,6 +20,7 @@ import im.zhaojun.zfile.module.user.model.entity.User;
 import im.zhaojun.zfile.module.user.model.request.*;
 import im.zhaojun.zfile.module.user.model.response.UserDetailResponse;
 import im.zhaojun.zfile.module.user.model.response.UserOptionResponse;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -128,7 +130,7 @@ public class UserService {
         if (user == null) {
             throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
         }
-        UserDetailResponse userDetail = assembleUserDetail(user);
+        UserDetailResponse userDetail = assembleUserDetail(user, userSsoBindingMapper.listProvidersByUserIds(List.of(userId)));
         if (isAdmin(userId)) {
             SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
             userDetail.setAdminLoginRedirect(systemConfig.getAdminLoginRedirect());
@@ -137,7 +139,7 @@ public class UserService {
     }
 
 
-    private UserDetailResponse assembleUserDetail(User user) {
+    private UserDetailResponse assembleUserDetail(User user, List<UserSsoProvider> providers) {
         Integer userId = user.getId();
         List<UserStorageSourceDetailDTO> userStorageListByUserId = userStorageSourceMapper.getDTOListByUserId(userId);
         userStorageListByUserId.forEach(userStorageSource -> {
@@ -148,11 +150,13 @@ public class UserService {
                     storageSourceCapabilityService.isProxyUploadLimitConfigurable(storageSourceId));
         });
 
+        int passkeys = userPasskeyMapper.countByUserId(userId);
         UserDetailResponse response = UserDetailResponse.builder()
                 .id(user.getId())
                 .username(user.getUsername())
                 .nickname(user.getNickname())
                 .email(user.getEmail())
+                .loginPolicy(user.getLoginPolicy())
                 .emailVerified(user.getEmailVerified())
                 .pendingEmail(user.getPendingEmail())
                 .enable(user.getEnable())
@@ -160,8 +164,10 @@ public class UserService {
                 .userStorageSourceList(userStorageListByUserId)
                 .defaultPermissions(user.getDefaultPermissions())
                 .twoFaEnabled(user2FAService.isEnabled(userId))
-                .passkeyCount(userPasskeyMapper.countByUserId(userId))
-                .ssoBindingCount(userSsoBindingMapper.countByUserId(userId))
+                .passkeyCount(passkeys)
+                .availableLoginMethods(LoginPolicy.available(user, systemConfigService.getSystemConfig(), passkeys, providers))
+                .ssoBindingCount(providers.size())
+                .ssoProviders(providers)
                 .build();
         externalAccountPolicy.fillUserDetail(response);
         return response;
@@ -200,7 +206,16 @@ public class UserService {
 
         List<User> users = userMapper.selectList(queryWrapper);
 
-        users.forEach(user -> userDetailResponseList.add(assembleUserDetail(user)));
+        // 按批读取绑定摘要，避免逐用户查询和重复传输服务商图标。
+        Map<Integer, List<UserSsoProvider>> providers = new HashMap<>();
+        for (int start = 0; start < users.size(); start += 400) {
+            var ids = users.subList(start, Math.min(start + 400, users.size())).stream().map(User::getId).toList();
+            for (var provider : userSsoBindingMapper.listProvidersByUserIds(ids)) {
+                providers.computeIfAbsent(provider.userId(), key -> new ArrayList<>()).add(provider);
+            }
+        }
+        users.forEach(user -> userDetailResponseList.add(
+                assembleUserDetail(user, providers.getOrDefault(user.getId(), List.of()))));
         if (Boolean.TRUE.equals(queryObj.getHideDisabledStorage())) {
             userDetailResponseList.forEach(userDetailResponse -> {
                 userDetailResponse.getUserStorageSourceList().removeIf(userStorageSourceDetailDTO -> !userStorageSourceDetailDTO.getEnable());
