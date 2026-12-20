@@ -10,6 +10,7 @@
     <result column="email" jdbcType="VARCHAR" property="email" />
     <result column="email_verified" jdbcType="BIT" property="emailVerified" />
     <result column="pending_email" jdbcType="VARCHAR" property="pendingEmail" />
+    <result column="login_policy" property="loginPolicy" />
     <result column="password" jdbcType="VARCHAR" property="password" />
     <result column="salt" jdbcType="VARCHAR" property="salt" />
     <result column="enable" jdbcType="BIT" property="enable" />
@@ -19,7 +20,7 @@
   </resultMap>
   <sql id="Base_Column_List">
     <!--@mbg.generated-->
-    id, `username`, `nickname`, `email`, email_verified, pending_email, `password`, salt, `enable`, create_time, update_time, default_permissions
+    id, `username`, `nickname`, `email`, email_verified, pending_email, login_policy, `password`, salt, `enable`, create_time, update_time, default_permissions
   </sql>
 
   <select id="findIdByUsername" resultType="int">

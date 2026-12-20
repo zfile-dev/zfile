@@ -128,7 +128,7 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
                 && StringUtils.isRootPath(getCurrentUserBasePath())
                 && !StorageContextFlag.CONNECTION_PROBE.isActive() && !StorageContextFlag.ROOT_BROWSE.isActive();
         return new GoogleDriveStorageBrowser(restClient(), param.getBasePath(), param.getDriveId(),
-                sharedWithMe, shouldGenerateFileDownloadUrl());
+                sharedWithMe, shouldLoadFileDetails());
     }
 
     private String getIdByPath(String visiblePath) {

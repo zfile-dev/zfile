@@ -102,13 +102,13 @@ public abstract class AbstractBaseFileService<P extends IStorageParam> implement
     }
 
 
-    /**
-     * 判断当前列表是否需要下载地址；管理员路径选择和前台目录树均不需要文件下载地址。
-     *
-     * @return  是否生成文件下载地址
-     */
-    protected boolean shouldGenerateFileDownloadUrl() {
+    /** 管理员路径选择和目录树无需补查文件详情。 */
+    protected boolean shouldLoadFileDetails() {
         return !StorageContextFlag.ROOT_BROWSE.isActive() && !StorageContextFlag.FOLDERS_ONLY.isActive();
+    }
+
+    protected boolean shouldGenerateFileDownloadUrl() {
+        return shouldLoadFileDetails() && !StorageContextFlag.METADATA_ONLY.isActive();
     }
 
 

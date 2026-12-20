@@ -6,8 +6,10 @@ import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
 import im.zhaojun.zfile.module.log.service.AuditLogService;
 import im.zhaojun.zfile.module.registration.service.EmailCodeEngine;
+import im.zhaojun.zfile.module.user.constant.LoginType;
 import im.zhaojun.zfile.module.user.mapper.UserMapper;
 import im.zhaojun.zfile.module.user.model.entity.User;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
 import jakarta.annotation.Resource;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
@@ -81,7 +83,7 @@ public class PasswordResetTransactionService {
      *          目标用户
      */
     public void requireResettable(User user) {
-        if (!User.isEnabled(user)
+        if (!User.isEnabled(user) || !LoginPolicy.allows(user.getLoginPolicy(), LoginType.PASSWORD)
                 || !Boolean.TRUE.equals(user.getEmailVerified()) || user.getEmail() == null) {
             throw new BizException(ErrorCode.BIZ_EMAIL_CODE_INVALID);
         }

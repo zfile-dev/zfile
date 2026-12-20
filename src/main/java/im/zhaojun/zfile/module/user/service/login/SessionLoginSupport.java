@@ -22,6 +22,9 @@ import java.util.Map;
 public class SessionLoginSupport {
 
     @Resource
+    private UserLoginPolicyService loginPolicies;
+
+    @Resource
     private SystemConfigService systemConfigService;
 
     @Resource
@@ -40,6 +43,7 @@ public class SessionLoginSupport {
      */
     public LoginResult login(Integer userId, Integer sessionExpireMinutes, String loginType) {
         rejectAnonymousUser(userId);
+        loginPolicies.checkSession(userId, loginType, null);
         StpUtil.login(userId, buildLoginParameter(sessionExpireMinutes, loginType));
         return buildLoginResult(StpUtil.getTokenInfo().getTokenValue(), userId);
     }
@@ -61,6 +65,8 @@ public class SessionLoginSupport {
                                           Map<String, Object> terminalExtra) {
         rejectAnonymousUser(userId);
         SaLoginParameter loginParameter = buildLoginParameter(sessionExpireMinutes, loginType);
+        Object provider = terminalExtra == null ? null : terminalExtra.get(LoginParameterEnricher.EXTRA_SSO_PROVIDER_ID);
+        loginPolicies.checkSession(userId, loginType, provider instanceof Integer id ? id : null);
         if (terminalExtra != null) {
             terminalExtra.forEach((key, value) -> {
                 if (key != null && value != null) {

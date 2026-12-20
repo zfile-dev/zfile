@@ -20,6 +20,8 @@ import im.zhaojun.zfile.module.user.model.constant.UserConstant;
 import im.zhaojun.zfile.module.user.model.dto.StorageUserPermissionItemDTO;
 import im.zhaojun.zfile.module.user.model.entity.User;
 import im.zhaojun.zfile.module.user.model.entity.UserStorageSource;
+import im.zhaojun.zfile.module.user.model.request.BatchUserPermissionRequest;
+import im.zhaojun.zfile.module.user.model.request.BatchUserPermissionRequest.Operation;
 import im.zhaojun.zfile.module.user.model.request.SaveStorageUserPermissionRequest;
 import im.zhaojun.zfile.module.user.model.response.StorageUserPermissionResponse;
 import im.zhaojun.zfile.module.user.util.ZFileAuthUtil;
@@ -32,6 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -45,6 +48,9 @@ import java.util.stream.Collectors;
 public class UserStorageSourceService {
 
     public static final String USER_STORAGE_SOURCE_CACHE_KEY = "userStorageSource";
+
+    private static final Set<String> ACTIVE_PERMISSIONS = Arrays.stream(FileOperatorTypeEnum.values())
+            .filter(permission -> !permission.isDeprecated()).map(FileOperatorTypeEnum::getValue).collect(Collectors.toSet());
 
     @Resource
     private UserMapper userMapper;
@@ -348,6 +354,25 @@ public class UserStorageSourceService {
                 .build();
     }
 
+
+    @Transactional(rollbackFor = Exception.class)
+    public void batchChangePermissions(BatchUserPermissionRequest request) {
+        if (!ACTIVE_PERMISSIONS.containsAll(request.permissions())
+                || (request.operation() != Operation.REPLACE && request.permissions().isEmpty())
+                || (request.operation() == Operation.REMOVE && request.enableAccess())) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "请选择有效的操作权限");
+        }
+        List<Integer> users = request.userIds().stream().distinct().sorted().toList();
+        if (users.stream().anyMatch(id -> id <= UserConstant.ANONYMOUS_ID)) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "仅可批量调整普通用户的权限");
+        }
+        for (int storageId : request.storageIds().stream().distinct().sorted().toList()) {
+            if (storageSourceMapper.selectById(storageId) == null) {
+                throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND, "存储源已删除，请刷新后重试");
+            }
+            userStorageSourceCommandService.changePermissions(storageId, users, request);
+        }
+    }
 
     /**
      * 存储源视角：保存指定存储源下的用户权限。

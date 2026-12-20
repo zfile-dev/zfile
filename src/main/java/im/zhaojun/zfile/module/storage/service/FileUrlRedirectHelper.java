@@ -4,6 +4,7 @@ import im.zhaojun.zfile.module.storage.service.query.model.BrowseDirectory;
 import java.util.function.Function;
 import im.zhaojun.zfile.module.storage.driver.StoragePath;
 import cn.hutool.crypto.symmetric.SymmetricCrypto;
+import im.zhaojun.zfile.core.util.FileUtils;
 import im.zhaojun.zfile.core.util.NumberUtils;
 import im.zhaojun.zfile.core.util.LocalProxyDownloadUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
@@ -63,12 +64,18 @@ public class FileUrlRedirectHelper {
     private void processUrls(List<FileItemResult> items, String storageKey, AbstractBaseFileService<?> fileService,
                                     Integer ruleUserId, String backendAddress, Function<FileItemResult, String> pathOf) {
         boolean keepOriginal = keepOriginalUrl(fileService);
+        SymmetricCrypto aes = null;
+        Integer limit = null;
         for (FileItemResult item : items) {
             item.setDownloadUrl(null);
             if (item.getType() == FileTypeEnum.FILE && item.getUrl() != null) {
                 String sourceUrl = item.getUrl();
                 if (!keepOriginal) {
-                    item.setUrl(buildRedirectUrl(backendAddress, storageKey, pathOf.apply(item), fileService, ruleUserId));
+                    if (aes == null) {
+                        limit = resolveRedirectLimitSpeed(fileService);
+                        aes = signingAes(items);
+                    }
+                    item.setUrl(buildRedirectUrl(backendAddress, storageKey, pathOf.apply(item), limit, ruleUserId, aes));
                 }
                 item.setDownloadUrl(LocalProxyDownloadUtils.buildAttachmentUrl(item.getUrl(), sourceUrl, backendAddress));
             }
@@ -87,7 +94,7 @@ public class FileUrlRedirectHelper {
                 storageKey) : local.getParam().getDomain();
         Integer storageId = local.getStorageId();
         boolean proxyAttachment = proxy && LocalProxyDownloadUtils.resolveDispatchPath(prefix + "/", backendAddress) != null;
-        SymmetricCrypto aes = proxy || redirect ? getAes() : null;
+        SymmetricCrypto aes = proxy || redirect ? signingAes(items) : null;
         Integer limit = proxy || redirect ? local.resolveCurrentProxyLimitSpeed() : null;
         for (FileItemResult item : items) {
             if (item.getType() != FileTypeEnum.FILE) {
@@ -130,11 +137,23 @@ public class FileUrlRedirectHelper {
             processFileItemUrls(items, storageKey, fileService, ruleUserId, backendAddress, directory);
             return;
         }
+        if (items.stream().noneMatch(item -> item.getType() == FileTypeEnum.FILE)) {
+            items.forEach(item -> item.setDownloadUrl(null));
+            return;
+        }
+        Integer limit = resolveRedirectLimitSpeed(fileService);
+        SymmetricCrypto aes = signingAes(items);
+        boolean proxyDownload = fileService instanceof AbstractProxyTransferService<?> proxy && proxy.isProxyDownloadEnabled();
         for (FileItemResult item : items) {
             item.setDownloadUrl(null);
             if (item.getType() == FileTypeEnum.FILE) {
-                item.setUrl(buildRedirectUrl(backendAddress, storageKey, directory.filePath(item), fileService, ruleUserId));
-                if (fileService instanceof AbstractProxyTransferService<?> proxy && proxy.isProxyDownloadEnabled()) {
+                String fullPath = directory.filePath(item);
+                if (proxyDownload) {
+                    // 元数据列表跳过了 getProxyDownloadUrl 中的路径校验。
+                    FileUtils.checkPathSecurity(fullPath);
+                }
+                item.setUrl(buildRedirectUrl(backendAddress, storageKey, fullPath, limit, ruleUserId, aes));
+                if (proxyDownload) {
                     item.setDownloadUrl(LocalProxyDownloadUtils.appendQueryParamIfAbsent(item.getUrl(), "download", "true"));
                 }
             }
@@ -194,11 +213,6 @@ public class FileUrlRedirectHelper {
         return legacyPayload;
     }
 
-    private String buildRedirectUrl(String domain, String storageKey, String fullPath,
-                                    AbstractBaseFileService<?> fileService, Integer ruleUserId) {
-        return buildRedirectUrl(domain, storageKey, fullPath, resolveRedirectLimitSpeed(fileService), ruleUserId, getAes());
-    }
-
     private String buildRedirectUrl(String domain, String storageKey, String fullPath, Integer effectiveProxyLimitSpeed,
                                     Integer ruleUserId, SymmetricCrypto aes) {
         String encodedPath = StringUtils.encodeAllIgnoreSlashes(fullPath);
@@ -240,6 +254,10 @@ public class FileUrlRedirectHelper {
         payload.setUserId(ruleUserId);
         payload.setEffectiveProxyLimitSpeed(NumberUtils.positiveOrZero(effectiveProxyLimitSpeed));
         return aes.encryptHex(JsonUtil.toJson(payload));
+    }
+
+    private SymmetricCrypto signingAes(List<FileItemResult> items) {
+        return items.size() > 1 ? SystemKeySigner.newAes(systemConfigService.getAesHexKeyOrGenerate()) : getAes();
     }
 
     private SymmetricCrypto getAes() {

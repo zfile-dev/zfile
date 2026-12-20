@@ -72,10 +72,17 @@ public class FileUtils {
 
         // 只解码校验副本，保留实际文件名；多次转发解码也不能产生目录跳转。
         while (true) {
-            for (String segment : path.split("[/\\\\]")) {
-                if (isRelativePathSegment(segment)) {
-                    return true;
+            int start = 0;
+            for (int i = 0; i <= path.length(); i++) {
+                if (i == path.length() || path.charAt(i) == '/' || path.charAt(i) == '\\') {
+                    if (start < i && path.charAt(start) == '.' && isRelativePathSegment(path.substring(start, i))) {
+                        return true;
+                    }
+                    start = i + 1;
                 }
+            }
+            if (path.indexOf('%') < 0) {
+                return false;
             }
             String decodedPath = StringUtils.decode(path);
             if (path.equals(decodedPath)) {

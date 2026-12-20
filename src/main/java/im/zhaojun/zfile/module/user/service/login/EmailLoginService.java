@@ -5,6 +5,7 @@ import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.mail.model.result.MailConfigResult;
 import im.zhaojun.zfile.module.mail.service.MailConfigService;
 import im.zhaojun.zfile.module.registration.service.EmailCodeEngine;
+import im.zhaojun.zfile.module.user.constant.LoginType;
 import im.zhaojun.zfile.module.user.model.constant.UserConstant;
 import im.zhaojun.zfile.module.user.model.entity.User;
 import im.zhaojun.zfile.module.user.model.enums.AccountEmailCodePurpose;
@@ -49,7 +50,7 @@ public class EmailLoginService {
             try {
                 codes.send(user, user.getEmail(), AccountEmailCodePurpose.LOGIN, requestIp);
             } catch (RuntimeException e) {
-                // 发送接口统一响应，避免通过限流和投递错误识别已注册的邮箱。
+                // 投递失败和限流仍使用统一响应，避免暴露投递状态。
                 log.warn("登录验证码发送未完成，userId: {}", user.getId(), e);
             }
         }
@@ -86,6 +87,7 @@ public class EmailLoginService {
                 || externalAccountPolicy.isExternallyManaged(user.getId())) {
             return null;
         }
+        LoginPolicy.require(user, LoginType.EMAIL);
         return user;
     }
 

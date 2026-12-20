@@ -18,6 +18,8 @@ public class SsoExchangeResponse {
 
     private String secondFactorToken;
 
+    private Boolean passwordEnabled;
+
     private Boolean passkeyEnabled;
 
     private ProviderSummary provider;

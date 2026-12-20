@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.config.model.request;
 
+import im.zhaojun.zfile.module.storage.constant.S3MultipartConstants;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
 import lombok.Data;
@@ -35,7 +36,7 @@ public class UpdateUploadSettingRequest {
     private Integer onedriveChunkSize;
 
     @Schema(title = "S3 上传分片大小（字节）", example = "5242880")
-    @Min(value = 1, message = "S3 分片大小必须大于 0")
+    @Min(value = S3MultipartConstants.MIN_PART_SIZE, message = "S3 分片大小至少为 5 MB")
     private Integer s3ChunkSize;
 
     @Schema(title = "又拍云上传分片大小（字节）", example = "5242880")

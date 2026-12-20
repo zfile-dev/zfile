@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.user.model.response;
 
+import im.zhaojun.zfile.module.sso.model.response.UserSsoProvider;
 import im.zhaojun.zfile.module.user.model.dto.UserStorageSourceDetailDTO;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -12,6 +13,10 @@ import java.util.Set;
 @Data
 @Builder
 public class UserDetailResponse {
+
+    private String loginPolicy;
+
+    private List<String> availableLoginMethods;
 
     private Integer id;
 
@@ -38,6 +43,8 @@ public class UserDetailResponse {
     private Integer passkeyCount;
 
     private Integer ssoBindingCount;
+
+    private List<UserSsoProvider> ssoProviders;
 
     @Schema(title = "管理员登录后跳转地址", example = "/admin/storage")
     private String adminLoginRedirect;

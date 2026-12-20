@@ -228,6 +228,7 @@ public class UserController {
             if (currentUser != null) {
                 checkLoginResult.setNickname(currentUser.getNickname());
                 checkLoginResult.setUsername(currentUser.getUsername());
+                checkLoginResult.setLoginPolicy(currentUser.getLoginPolicy());
                 checkLoginResult.setPasswordExpired(passwordPolicyService.isPasswordExpired(currentUser));
                 externalAccountPolicy.fillCheckLogin(checkLoginResult, currentUser.getId());
             }

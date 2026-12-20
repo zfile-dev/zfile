@@ -187,6 +187,7 @@ public class PasskeyLoginService {
             if (!User.isEnabled(user)) {
                 throw new BizException(ErrorCode.BIZ_USER_DISABLED);
             }
+            LoginPolicy.require(user, LoginType.PASSKEY);
             rejectExternallyManaged(user.getId());
 
             userId = user.getId();
@@ -293,7 +294,8 @@ public class PasskeyLoginService {
             log.debug("账号已禁用，不返回 Passkey 凭证，userId: {}", user.getId());
             return List.of();
         }
-        if (externalAccountPolicy.isExternallyManaged(user.getId())) {
+        if (!LoginPolicy.allows(user.getLoginPolicy(), LoginType.PASSKEY)
+                || externalAccountPolicy.isExternallyManaged(user.getId())) {
             log.debug("账号由外部目录管理，不返回 Passkey 凭证，userId: {}", user.getId());
             return List.of();
         }

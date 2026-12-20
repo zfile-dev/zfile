@@ -19,14 +19,16 @@ import im.zhaojun.zfile.module.sso.model.response.SsoExchangeResponse;
 import im.zhaojun.zfile.module.sso.util.SsoEmailMaskUtils;
 import im.zhaojun.zfile.module.user.constant.LoginType;
 import im.zhaojun.zfile.module.user.model.constant.UserConstant;
-import im.zhaojun.zfile.module.user.model.entity.User;
 import im.zhaojun.zfile.module.user.model.entity.User2FA;
+import im.zhaojun.zfile.module.user.model.entity.User;
 import im.zhaojun.zfile.module.user.model.request.UserLoginRequest;
 import im.zhaojun.zfile.module.user.model.result.LoginResult;
 import im.zhaojun.zfile.module.user.model.result.PasskeyAssertionOptionsResult;
+import im.zhaojun.zfile.module.user.service.ExternalAccountPolicy;
 import im.zhaojun.zfile.module.user.service.User2FAService;
 import im.zhaojun.zfile.module.user.service.UserQueryService;
 import im.zhaojun.zfile.module.user.service.login.LoginParameterEnricher;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
 import im.zhaojun.zfile.module.user.service.login.LoginSecurityStateService;
 import im.zhaojun.zfile.module.user.service.login.LoginService;
 import im.zhaojun.zfile.module.user.service.login.PasskeyLoginService;
@@ -34,7 +36,6 @@ import im.zhaojun.zfile.module.user.service.login.PasswordTransferCryptoService;
 import im.zhaojun.zfile.module.user.service.login.SessionLoginSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import im.zhaojun.zfile.module.user.service.ExternalAccountPolicy;
 
 import java.util.Map;
 import java.util.Objects;
@@ -208,6 +209,7 @@ public class SsoLoginFlowService {
         }
         User user = userQueryService.getById(credential.userId());
         validateLoginUser(user);
+        LoginPolicy.require(user, LoginPolicy.provider(credential.ssoConfigId()));
         userSsoBindingService.requireActiveBinding(
                 credential.bindingId(), credential.userId(), credential.ssoConfigId());
         User2FA user2FA = requiredSecondFactor(user.getId());
@@ -248,6 +250,7 @@ public class SsoLoginFlowService {
     private SsoExchangeResponse exchangeLogin(SsoLoginCredential credential) {
         User user = userQueryService.getById(credential.userId());
         validateLoginUser(user);
+        LoginPolicy.require(user, LoginPolicy.provider(credential.ssoConfigId()));
         userSsoBindingService.requireActiveBinding(
                 credential.bindingId(), credential.userId(), credential.ssoConfigId());
         if (requiredSecondFactor(user.getId()) != null) {
@@ -274,6 +277,7 @@ public class SsoLoginFlowService {
         SsoExchangeResponse response = new SsoExchangeResponse();
         response.setAction(SsoExchangeAction.BIND_REQUIRED);
         response.setBindingToken(bindingToken);
+        response.setPasswordEnabled(!Boolean.FALSE.equals(systemConfigService.getSystemConfig().getPasswordLoginEnable()));
         response.setPasskeyEnabled(passkeyLoginService.isPasskeyEnabled());
         response.setProvider(new SsoExchangeResponse.ProviderSummary(
                 config.getId(), config.getProvider(), config.getName(), config.getIcon()));

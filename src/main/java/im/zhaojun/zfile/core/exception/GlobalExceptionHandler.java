@@ -12,6 +12,7 @@ import im.zhaojun.zfile.core.exception.system.UploadFileFailSystemException;
 import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.core.util.RequestHolder;
+import im.zhaojun.zfile.core.util.SpringMvcUtils;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -295,7 +296,7 @@ public class GlobalExceptionHandler {
             return jsonResult.get();
         }
         try {
-            RequestHolder.getResponse().sendRedirect(redirectUrl.get());
+            SpringMvcUtils.redirectToErrorPage(RequestHolder.getResponse(), redirectUrl.get());
         } catch (IOException ex) {
             return jsonResult.get();
         }

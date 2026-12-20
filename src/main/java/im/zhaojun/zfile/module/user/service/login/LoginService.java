@@ -17,6 +17,9 @@ import jakarta.annotation.Resource;
 public class LoginService {
 
     @Resource
+    private UserLoginPolicyService loginPolicies;
+
+    @Resource
     private LoginIdentifierVerifyService loginIdentifierVerifyService;
 
     @Resource
@@ -49,6 +52,7 @@ public class LoginService {
         try {
             loginHumanVerificationService.verify(userLoginRequest);
             user = loginIdentifierVerifyService.verify(userLoginRequest);
+            loginPolicies.requirePassword(user);
             passwordVerifyService.verify(user, userLoginRequest.getPassword());
             twoFactorAuthLoginVerifyService.verify(user.getId(), userLoginRequest.getTwoFactorCode());
             loginSecurityStateService.onLoginSuccess();

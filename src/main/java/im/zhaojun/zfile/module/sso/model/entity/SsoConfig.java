@@ -24,6 +24,8 @@ import java.io.Serializable;
 @TableName(value = "`sso_config`")
 public class SsoConfig implements Serializable {
 
+    private String defaultLoginPolicy;
+
     @Serial
     private static final long serialVersionUID = 1L;
 
@@ -113,10 +115,6 @@ public class SsoConfig implements Serializable {
     @TableField(value = "`email_field`")
     @Schema(title = "外部邮箱字段")
     private String emailField;
-
-    @TableField(value = "`avatar_field`")
-    @Schema(title = "外部头像字段")
-    private String avatarField;
 
     @TableField(value = "`unbound_policy`")
     @Schema(title = "未绑定账号处理策略")

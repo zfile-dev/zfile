@@ -28,6 +28,11 @@ public interface UserStorageSourceMapper extends BaseMapper<UserStorageSource> {
      */
     int updateStoragePermissionById(@Param("row") UserStorageSource userStorageSource);
 
+    List<UserStorageSource> selectPermissionTargets(@Param("storageId") Integer storageId,
+                                                    @Param("userIds") List<Integer> userIds);
+
+    int updateOperationPermissions(@Param("row") UserStorageSource row, @Param("enableAccess") boolean enableAccess);
+
     List<UserStorageSource> selectByStorageId(@Param("storageId") Integer storageId);
 
     List<UserStorageSource> selectByUserId(@Param("userId") Integer userId);

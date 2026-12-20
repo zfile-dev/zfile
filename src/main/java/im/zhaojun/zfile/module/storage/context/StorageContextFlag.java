@@ -23,7 +23,10 @@ public enum StorageContextFlag {
     ROOT_IO,
 
     /** 目录树只需子目录元数据，保留访问者的授权根目录和权限检查。 */
-    FOLDERS_ONLY;
+    FOLDERS_ONLY,
+
+    /** 仍按当前用户权限读取完整元数据，列表过滤后才签发下载地址。 */
+    METADATA_ONLY;
 
     private final ThreadLocal<Boolean> active = new ThreadLocal<>();
 

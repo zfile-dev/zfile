@@ -55,7 +55,8 @@ public class UserSsoBindingService {
     public UserSsoBinding findVerified(ExternalIdentity identity) {
         UserSsoBinding binding = userSsoBindingMapper.findByConfigIdAndSubject(
                 identity.ssoConfigId(), identity.subject());
-        if (binding != null && identity.protocolType() == SsoProtocolType.OIDC
+        if (binding != null && (identity.protocolType() == SsoProtocolType.OIDC
+                || identity.protocolType() == SsoProtocolType.WEWORK)
                 && !Objects.equals(binding.getIssuer(), identity.issuer())) {
             throw new ErrorPageBizException(ErrorCode.BIZ_SSO_IDENTITY_INVALID);
         }
@@ -116,7 +117,7 @@ public class UserSsoBindingService {
     public void updateLoginInfo(UserSsoBinding binding, ExternalIdentity identity) {
         Date now = new Date();
         userSsoBindingMapper.updateLoginInfo(binding.getId(), identity.externalUsername(), identity.externalEmail(),
-                identity.displayName(), identity.avatar(), now);
+                identity.displayName(), now);
     }
 
     /**

@@ -103,7 +103,9 @@ public class StorageSourceQueryService {
         if (storageType.isProxyUploadMandatory()) {
             storageSourceAllParam.setEnableProxyUpload(true);
         }
-        if (storageType.isProxyDownloadMandatory()) {
+        if (storageType == StorageTypeEnum.CLOUD_DRIVE2) {
+            storageSourceAllParam.setEnableProxyDownload(!storageSourceAllParam.isRedirectMode());
+        } else if (storageType.isProxyDownloadMandatory()) {
             storageSourceAllParam.setEnableProxyDownload(true);
         }
     }

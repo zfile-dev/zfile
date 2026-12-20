@@ -28,6 +28,8 @@ import java.util.List;
 // 配置加载器直接读写字段，MCP 还通过 Jackson 和 Spring Bean 属性访问配置。
 public class SystemConfigDTO implements Serializable {
 
+    private Boolean passwordLoginEnable;
+
     private static final long serialVersionUID = 1L;
 
     @Schema(title = "启用 MCP 服务")
@@ -234,6 +236,9 @@ public class SystemConfigDTO implements Serializable {
 
     @Schema(title = "onlyOffice 在线预览地址", example = "http://office.zfile.vip")
     private String onlyOfficeUrl;
+
+    @Schema(title = "OnlyOffice 安全回调地址", description = "OnlyOffice 访问 ZFile 的基础地址，留空沿用后端地址")
+    private String onlyOfficeCallbackBaseUrl;
 
     @Schema(title = "onlyOffice Secret", example = "YOUR_ONLY_OFFICE_SECRET")
     private String onlyOfficeSecret;

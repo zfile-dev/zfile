@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.sso.service;
 
+import cn.hutool.crypto.SecureUtil;
 import tools.jackson.databind.JsonNode;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.ErrorPageBizException;
@@ -28,16 +29,30 @@ public class WeComAccessTokenService {
     private final Map<String, Token> tokens = new ConcurrentHashMap<>();
 
     public synchronized String get(SsoConfig config) {
-        String key = config.getWeworkCorpId() + ":" + config.getWeworkAgentId();
+        String key = tokenKey(config);
         Token cached = tokens.get(key);
         if (cached != null && cached.expiresAt().isAfter(Instant.now().plusSeconds(60))) {
             return cached.value();
         }
+        return fetch(config, key);
+    }
+
+    /** 管理员手动检测应用凭据时向服务商重新验证，避免命中旧令牌。 */
+    public synchronized void verifyCredentials(SsoConfig config) {
+        fetch(config, tokenKey(config));
+    }
+
+    private String tokenKey(SsoConfig config) {
+        return config.getWeworkCorpId() + ":" + config.getWeworkAgentId()
+                + ":" + SecureUtil.sha256(config.getWeworkCorpSecret());
+    }
+
+    private String fetch(SsoConfig config, String key) {
         URI url = RestClientSupport.toUri(API_BASE + "/cgi-bin/gettoken",
                 Map.of("corpid", config.getWeworkCorpId(), "corpsecret", config.getWeworkCorpSecret()));
         ResponseEntity<String> response;
         try {
-            response = RestClientSupport.createHandle().getRestClient().get()
+            response = RestClientSupport.createHandle(builder -> builder.followRedirects(false)).getRestClient().get()
                     .uri(url).retrieve().toEntity(String.class);
         } catch (RestClientResponseException e) {
             log.warn("企业微信 access_token 请求失败, status: {}", e.getStatusCode().value());
@@ -50,16 +65,13 @@ public class WeComAccessTokenService {
         } catch (RuntimeException e) {
             throw new ErrorPageBizException(ErrorCode.SYSTEM_ERROR, "企业微信 access_token 响应格式无效", e);
         }
-        String token = node.path("access_token").asText(null);
-        long expiresIn = node.path("expires_in").asLong(0);
-        if (!response.getStatusCode().is2xxSuccessful() || node.path("errcode").asInt(0) != 0
-                || token == null || expiresIn <= 0) {
-            log.warn("企业微信 access_token 获取失败, status: {}, errcode: {}, errmsg: {}",
-                    response.getStatusCode().value(), node.path("errcode").asInt(), node.path("errmsg").asText(""));
-            String errorMessage = node.path("errmsg").asText("");
+        String token = node == null ? null : node.path("access_token").asText(null);
+        long expiresIn = node == null ? 0 : node.path("expires_in").asLong(0);
+        if (node == null || !response.getStatusCode().is2xxSuccessful() || node.path("errcode").asInt(0) != 0
+                || token == null || token.isBlank() || expiresIn <= 0) {
+            int errorCode = node == null ? -1 : node.path("errcode").asInt(-1);
             throw new ErrorPageBizException(ErrorCode.SYSTEM_ERROR,
-                    "企业微信 access_token 获取失败（" + node.path("errcode").asInt()
-                            + (errorMessage.isBlank() ? "" : ": " + errorMessage) + "）");
+                    "企业微信获取应用凭证失败（错误码 " + errorCode + "），请检查应用凭据和可信 IP");
         }
         tokens.put(key, new Token(token, Instant.now().plusSeconds(expiresIn)));
         return token;

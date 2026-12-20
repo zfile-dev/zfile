@@ -110,8 +110,7 @@ public class FileRedirectController {
         if (filterConfigService.checkFileIsDisableDownload(storageId, filePath)) {
             String forbiddenUrl = systemConfigService.getForbiddenUrl();
             if (StringUtils.isNotEmpty(forbiddenUrl)) {
-                response.setStatus(HttpServletResponse.SC_FOUND);
-                response.setHeader(HttpHeaders.LOCATION, forbiddenUrl);
+                SpringMvcUtils.redirectToErrorPage(response, forbiddenUrl);
             } else {
                 response.sendError(HttpServletResponse.SC_FORBIDDEN);
             }

@@ -76,23 +76,28 @@ public final class LocalProxyDownloadUtils {
         if (StringUtils.isBlank(url) || StringUtils.isBlank(name)) {
             return url;
         }
+        int queryStart = url.indexOf('?');
+        if (queryStart >= 0 && url.indexOf(name, queryStart + 1) >= 0 && hasQueryParam(url, name)) {
+            return url;
+        }
+        return url + (queryStart >= 0 ? "&" : "?") + name + "=" + value;
+    }
+
+    private static boolean hasQueryParam(String url, String name) {
         try {
-            URI uri = URI.create(url);
-            String rawQuery = uri.getRawQuery();
+            String rawQuery = URI.create(url).getRawQuery();
             if (StringUtils.isNotBlank(rawQuery)) {
-                String[] queryParts = rawQuery.split("&");
-                for (String queryPart : queryParts) {
-                    int equalIndex = queryPart.indexOf('=');
-                    String queryName = equalIndex >= 0 ? queryPart.substring(0, equalIndex) : queryPart;
-                    if (StringUtils.equals(queryName, name)) {
-                        return url;
+                for (String part : rawQuery.split("&")) {
+                    int equalIndex = part.indexOf('=');
+                    if (name.equals(equalIndex >= 0 ? part.substring(0, equalIndex) : part)) {
+                        return true;
                     }
                 }
             }
-        } catch (Exception ignored) {
-            // URL 解析失败时按字符串直接追加参数
+        } catch (IllegalArgumentException ignored) {
+            // URL 解析失败时沿用直接追加参数的兼容行为。
         }
-        return url + (url.contains("?") ? "&" : "?") + name + "=" + value;
+        return false;
     }
 
     public static String buildAttachmentUrl(String publicUrl, String sourceUrl, String backendUrl) {

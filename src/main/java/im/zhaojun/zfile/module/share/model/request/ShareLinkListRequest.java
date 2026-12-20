@@ -5,9 +5,6 @@ import im.zhaojun.zfile.core.model.request.PaginationRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-import org.springframework.format.annotation.DateTimeFormat;
-
-import java.util.Date;
 
 /**
  * 分享列表分页请求对象, 用户的分享列表与管理员分享管理共用.
@@ -47,16 +44,14 @@ public class ShareLinkListRequest extends PaginationRequest {
     /**
      * 创建时间起始.
      */
-    @Schema(title = "创建时间起始", example = "2024-01-01 00:00:00")
-    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private Date createDateStart;
+    @Schema(title = "创建时间起始", example = "2024-01-01", description = "GMT+8，包含起始日期")
+    private String createDateStart;
 
     /**
      * 创建时间结束.
      */
-    @Schema(title = "创建时间结束", example = "2024-01-31 23:59:59")
-    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private Date createDateEnd;
+    @Schema(title = "创建时间结束", example = "2024-01-31", description = "GMT+8，包含结束日期整天")
+    private String createDateEnd;
 
     /**
      * 是否忽略文件夹密码筛选，支持 all / yes / no.
@@ -65,11 +60,6 @@ public class ShareLinkListRequest extends PaginationRequest {
     private String ignoreFolderPassword;
 
     public void handleDefaultValue() {
-        handleDefaultValue(DEFAULT_MAX_LIMIT);
-    }
-
-    public void handleDefaultValue(int maxLimit) {
-        normalizePagination(maxLimit);
         if (StrUtil.isBlank(status)) {
             status = "all";
         }

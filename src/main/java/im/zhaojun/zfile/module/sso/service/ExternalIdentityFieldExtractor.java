@@ -17,8 +17,6 @@ public class ExternalIdentityFieldExtractor {
 
     private static final int DISPLAY_FIELD_MAX_LENGTH = 255;
 
-    private static final int AVATAR_MAX_LENGTH = 2048;
-
     /**
      * 提取必填 subject，仅接受 JSON 标量。
      *
@@ -50,23 +48,6 @@ public class ExternalIdentityFieldExtractor {
      * @return  截断后的展示值
      */
     public String display(JsonNode node, String path) {
-        return scalar(node, path, DISPLAY_FIELD_MAX_LENGTH);
-    }
-
-    /**
-     * 提取可选头像字段。
-     *
-     * @param   node
-     *          外部响应 JSON
-     * @param   path
-     *          字段路径
-     * @return  截断后的头像值
-     */
-    public String avatar(JsonNode node, String path) {
-        return scalar(node, path, AVATAR_MAX_LENGTH);
-    }
-
-    private String scalar(JsonNode node, String path, int maxLength) {
         if (node == null || StringUtils.isBlank(path)) {
             return null;
         }
@@ -78,7 +59,7 @@ public class ExternalIdentityFieldExtractor {
         if (text.isEmpty()) {
             return null;
         }
-        return text.length() <= maxLength ? text : text.substring(0, maxLength);
+        return text.length() <= DISPLAY_FIELD_MAX_LENGTH ? text : text.substring(0, DISPLAY_FIELD_MAX_LENGTH);
     }
 
 }

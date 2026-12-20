@@ -2,6 +2,7 @@ package im.zhaojun.zfile.module.favorite.service;
 
 import im.zhaojun.zfile.module.user.service.UserStorageRootPathResolver;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.OrderItem;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import im.zhaojun.zfile.core.exception.ErrorCode;
@@ -158,7 +159,8 @@ public class FavoriteService {
         }
 
         Page<FileFavorite> page = fileFavoriteMapper.selectPage(
-                new Page<FileFavorite>(request.getPage(), request.getLimit()).addOrder(request.getOrderItem()),
+                new Page<FileFavorite>(request.getPage(), request.getLimit())
+                        .addOrder(request.getOrderItem(), OrderItem.desc("id")),
                 queryWrapper);
 
         return buildResultPage(page, userId);

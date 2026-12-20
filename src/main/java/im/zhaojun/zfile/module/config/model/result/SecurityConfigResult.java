@@ -11,6 +11,8 @@ import lombok.Data;
 @Schema(description = "登录与认证设置响应参数类")
 public class SecurityConfigResult {
 
+    private Boolean passwordLoginEnable;
+
     @Schema(title = "是否在首页显示登录入口", example = "true")
     private Boolean showLogin;
 

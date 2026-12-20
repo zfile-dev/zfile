@@ -39,6 +39,7 @@ public enum StorageTypeEnum implements IEnum {
     DOGE_CLOUD("doge-cloud", "多吉云"),
     RAIN_CLOUD("rain-cloud", "雨云"),
     OPEN115("open115", "115"),
+    CLOUD_DRIVE2("clouddrive2", "CloudDrive2"),
     BAIDU_NETDISK("baidu-netdisk", "百度网盘");
 
     @Schema(title = "存储源类型枚举 Key", example = "aliyun")
@@ -79,7 +80,7 @@ public enum StorageTypeEnum implements IEnum {
      */
     @JsonIgnore
     public boolean isProxyUploadMandatory() {
-        return this == GOOGLE_DRIVE || this == BAIDU_NETDISK || this == OPEN115;
+        return this == CLOUD_DRIVE2 || this == GOOGLE_DRIVE || this == BAIDU_NETDISK || this == OPEN115;
     }
 
     /**

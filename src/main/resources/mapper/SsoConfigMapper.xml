@@ -3,6 +3,7 @@
 <mapper namespace="im.zhaojun.zfile.module.sso.mapper.SsoConfigMapper">
     <resultMap id="BaseResultMap" type="im.zhaojun.zfile.module.sso.model.entity.SsoConfig">
         <id column="id" jdbcType="INTEGER" property="id" />
+        <result column="default_login_policy" property="defaultLoginPolicy"/>
         <result column="provider" property="provider" jdbcType="VARCHAR"/>
         <result column="name" property="name" jdbcType="VARCHAR"/>
         <result column="icon" property="icon" jdbcType="VARCHAR"/>
@@ -23,7 +24,6 @@
         <result column="display_name_field" property="displayNameField" jdbcType="VARCHAR"/>
         <result column="username_field" property="usernameField" jdbcType="VARCHAR"/>
         <result column="email_field" property="emailField" jdbcType="VARCHAR"/>
-        <result column="avatar_field" property="avatarField" jdbcType="VARCHAR"/>
         <result column="unbound_policy" property="unboundPolicy" jdbcType="VARCHAR"/>
         <result column="identity_config_confirmed" property="identityConfigConfirmed" jdbcType="BIT"/>
         <result column="enabled" property="enabled" jdbcType="BIT"/>
@@ -32,6 +32,7 @@
 
     <sql id="Base_Column_List">
         `id`,
+        default_login_policy,
         `provider`,
         `name`,
         `icon`,
@@ -52,7 +53,6 @@
         `display_name_field`,
         `username_field`,
         `email_field`,
-        `avatar_field`,
         `unbound_policy`,
         `identity_config_confirmed`,
         `enabled`,
@@ -89,6 +89,16 @@
         where id = #{id}
     </update>
 
+    <update id="resetDirectorySchedule">
+        update sso_config
+        set sync_login_policy = 'inherit', sync_departments = null, sync_hour = null, sync_domain = null, sync_source = null, sync_next_at = null
+        where id = #{id}
+    </update>
+
+    <delete id="deleteDirectoryHistory">
+        delete from sso_sync_history where config_id = #{id}
+    </delete>
+
     <select id="selectNextOrderNum" resultType="int">
         select coalesce(max(order_num), -1) + 1
         from sso_config
@@ -96,6 +106,7 @@
 
     <select id="findAllLoginItems" resultType="im.zhaojun.zfile.module.sso.model.response.SsoLoginItemResponse">
         select
+            id,
             `provider` as `provider`,
             `name` as `name`,
             `icon` as `icon`,

@@ -3,13 +3,16 @@ package im.zhaojun.zfile.module.log.controller;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckRole;
 import cn.hutool.core.collection.CollUtil;
-import cn.hutool.core.util.ObjUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.OrderItem;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.xiaoymin.knife4j.annotations.ApiOperationSupport;
 import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.model.request.PaginationRequest;
+import im.zhaojun.zfile.core.model.request.QueryDateRange;
 import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.link.model.request.BatchDeleteRequest;
@@ -65,6 +68,7 @@ public class DownloadLogManagerController {
     @Operation(summary = "下载日志列表")
     @ResponseBody
     public AjaxJson<List<DownloadLogResult>> list(@ModelAttribute QueryDownloadLogRequest queryDownloadLogRequest) {
+        queryDownloadLogRequest.validatePagination(PaginationRequest.ADMIN_MAX_LIMIT);
         Page<DownloadLog> pages = new Page<DownloadLog>(
                 queryDownloadLogRequest.getPage(), queryDownloadLogRequest.getLimit())
                 .addOrder(OrderItem.desc("create_time"), OrderItem.desc("id"));
@@ -115,8 +119,14 @@ public class DownloadLogManagerController {
     @ResponseBody
     @Operation(summary = "根据查询条件批量删除下载日志")
     @DemoDisable
-    public AjaxJson<Void> batchDeleteBySearchParams(@RequestBody QueryDownloadLogRequest queryDownloadLogRequest) {
-        downloadLogService.deleteByQueryWrapper(buildQueryWrapper(queryDownloadLogRequest));
+    public AjaxJson<Void> batchDeleteBySearchParams(
+            @RequestBody QueryDownloadLogRequest queryDownloadLogRequest,
+            @RequestParam(defaultValue = "false") boolean confirmAll) {
+        LambdaQueryWrapper<DownloadLog> query = buildQueryWrapper(queryDownloadLogRequest);
+        if (query.isEmptyOfNormal() != confirmAll) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "请核对筛选条件，删除全部日志需要明确确认");
+        }
+        downloadLogService.deleteByQueryWrapper(query);
         return AjaxJson.getSuccess();
     }
 
@@ -129,16 +139,16 @@ public class DownloadLogManagerController {
      * @return  查询条件
      */
     private LambdaQueryWrapper<DownloadLog> buildQueryWrapper(QueryDownloadLogRequest request) {
-        return new LambdaQueryWrapper<DownloadLog>()
+        LambdaQueryWrapper<DownloadLog> queryWrapper = new LambdaQueryWrapper<DownloadLog>()
                 .eq(StringUtils.isNotEmpty(request.getStorageKey()), DownloadLog::getStorageKey, request.getStorageKey())
                 .like(StringUtils.isNotEmpty(request.getPath()), DownloadLog::getPath, request.getPath())
                 .in(CollUtil.isNotEmpty(request.getDownloadType()), DownloadLog::getDownloadType, request.getDownloadType())
                 .like(StringUtils.isNotEmpty(request.getShortKey()), DownloadLog::getShortKey, request.getShortKey())
                 .like(StringUtils.isNotEmpty(request.getIp()), DownloadLog::getIp, request.getIp())
                 .like(StringUtils.isNotEmpty(request.getReferer()), DownloadLog::getReferer, request.getReferer())
-                .like(StringUtils.isNotEmpty(request.getUserAgent()), DownloadLog::getUserAgent, request.getUserAgent())
-                .ge(ObjUtil.isNotEmpty(request.getDateFrom()), DownloadLog::getCreateTime, request.getDateFrom())
-                .le(ObjUtil.isNotEmpty(request.getDateTo()), DownloadLog::getCreateTime, request.getDateTo());
+                .like(StringUtils.isNotEmpty(request.getUserAgent()), DownloadLog::getUserAgent, request.getUserAgent());
+        QueryDateRange.days(request.getSearchDate()).applyTo(queryWrapper, DownloadLog::getCreateTime);
+        return queryWrapper;
     }
 
 

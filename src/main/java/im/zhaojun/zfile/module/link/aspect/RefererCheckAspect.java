@@ -1,6 +1,7 @@
 package im.zhaojun.zfile.module.link.aspect;
 
 import im.zhaojun.zfile.core.util.CollectionUtils;
+import im.zhaojun.zfile.core.util.SpringMvcUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
@@ -66,7 +67,7 @@ public class RefererCheckAspect {
             if (log.isDebugEnabled()) {
                 log.debug("请求路径 {}, referer 不允许为空，当前请求 referer 为空，禁止访问.", requestUrl);
             }
-            httpServletResponse.sendRedirect(forbiddenUrl);
+            SpringMvcUtils.redirectToErrorPage(httpServletResponse, forbiddenUrl);
             return null;
         } else if (refererAllowEmpty && StringUtils.isEmpty(referer)) {
             return point.proceed();
@@ -79,7 +80,7 @@ public class RefererCheckAspect {
             if (log.isDebugEnabled()) {
                 log.debug("请求路径 {}, referer 为白名单模式，当前请求 referer {} 未在白名单中，禁止访问.", requestUrl, referer);
             }
-            httpServletResponse.sendRedirect(forbiddenUrl);
+            SpringMvcUtils.redirectToErrorPage(httpServletResponse, forbiddenUrl);
             return null;
         }
 
@@ -88,7 +89,7 @@ public class RefererCheckAspect {
                 log.debug("请求路径 {}, referer 为黑名单模式，当前请求 referer {} 在黑名单中，禁止访问.", requestUrl, referer);
             }
 
-            httpServletResponse.sendRedirect(forbiddenUrl);
+            SpringMvcUtils.redirectToErrorPage(httpServletResponse, forbiddenUrl);
             return null;
         }
 

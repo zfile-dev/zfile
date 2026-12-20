@@ -1,8 +1,11 @@
 package im.zhaojun.zfile.module.user.service;
 
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.storage.cache.ZFileCacheManager;
 import im.zhaojun.zfile.module.user.mapper.UserStorageSourceMapper;
 import im.zhaojun.zfile.module.user.model.entity.UserStorageSource;
+import im.zhaojun.zfile.module.user.model.request.BatchUserPermissionRequest;
 import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
 import im.zhaojun.zfile.module.log.service.AuditLogService;
 import im.zhaojun.zfile.module.log.util.AuditValueFormatter;
@@ -96,6 +99,47 @@ public class UserStorageSourceCommandService {
         auditLogService.success(AuditLogActionEnum.STORAGE_USER_PERMISSION_UPDATE, "STORAGE", storageId,
                 "存储源用户权限", "更新存储源用户权限", detail);
         log.info("存储源视角保存用户权限完成, storageId: {}, 新增: {} 条, 更新: {} 条", storageId, insertCount, updateCount);
+    }
+
+    @CacheEvict(allEntries = true)
+    @Transactional(rollbackFor = Exception.class)
+    public void changePermissions(int storageId, List<Integer> users, BatchUserPermissionRequest request) {
+        List<Map<String, Object>> changes = new ArrayList<>();
+        for (int start = 0; start < users.size(); start += 400) {
+            var ids = users.subList(start, Math.min(start + 400, users.size()));
+            var targets = userStorageSourceMapper.selectPermissionTargets(storageId, ids);
+            // 不推断缺失的授权根目录，避免把用户意外开放到整个存储源。
+            if (!ids.equals(targets.stream().map(UserStorageSource::getUserId).toList())) {
+                throw new BizException(ErrorCode.BIZ_CONFLICT, "用户已变更或缺少授权记录，请先核对用户和授予根目录");
+            }
+            for (UserStorageSource row : targets) {
+                Set<String> next = new HashSet<>(sortedPermissions(row));
+                switch (request.operation()) {
+                    case ADD -> next.addAll(request.permissions());
+                    case REMOVE -> next.removeAll(request.permissions());
+                    case REPLACE -> next = new HashSet<>(request.permissions());
+                }
+                String prefix = "user[" + row.getUserId() + "]";
+                AuditValueFormatter.addChange(changes, prefix + ".permissions", sortedPermissions(row),
+                        next.stream().sorted().toList());
+                if (request.enableAccess()) {
+                    AuditValueFormatter.addChange(changes, prefix + ".enable", row.getEnable(), true);
+                }
+                if (next.equals(row.getPermissions()) && (!request.enableAccess() || Boolean.TRUE.equals(row.getEnable()))) {
+                    continue;
+                }
+                row.setPermissions(next);
+                if (userStorageSourceMapper.updateOperationPermissions(row, request.enableAccess()) != 1) {
+                    throw new BizException(ErrorCode.BIZ_CONFLICT, "授权记录已变更，请刷新后重试");
+                }
+            }
+        }
+        users.forEach(zfileCacheManager::clearUserEnableStorageSourceCache);
+        Map<String, Object> detail = AuditValueFormatter.buildChangeDetail(changes);
+        detail.put("affectedUserIds", users);
+        detail.put("operation", request.operation().name());
+        auditLogService.success(AuditLogActionEnum.STORAGE_USER_PERMISSION_UPDATE, "STORAGE", storageId,
+                "存储源用户权限", "批量调整用户权限", detail);
     }
 
     /**

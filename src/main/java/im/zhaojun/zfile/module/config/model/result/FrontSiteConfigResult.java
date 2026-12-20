@@ -20,6 +20,8 @@ import java.util.List;
 @Schema(title="全局站点设置响应类")
 public class FrontSiteConfigResult {
 
+    private Boolean passwordLoginEnable;
+
     @Schema(title = "演示站模式")
     private boolean demoSite;
 

@@ -6,9 +6,11 @@ import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.service.SystemConfigLoader;
 import im.zhaojun.zfile.module.mail.service.MailConfigService;
 import im.zhaojun.zfile.module.registration.service.EmailCodeEngine;
+import im.zhaojun.zfile.module.user.constant.LoginType;
 import im.zhaojun.zfile.module.user.model.entity.User;
 import im.zhaojun.zfile.module.user.model.enums.AccountEmailCodePurpose;
 import im.zhaojun.zfile.module.user.model.result.PasswordResetConfigResult;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
 import im.zhaojun.zfile.module.user.util.LoginEntryPathUtils;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -54,7 +56,8 @@ public class PasswordResetService {
         boolean mailConfigured = Boolean.TRUE.equals(mailConfigService.getConfigResult().getConfigured());
         boolean entryMatched = LoginEntryPathUtils.matchesSecureLoginEntry(config.getSecureLoginEntry(), entry);
         return new PasswordResetConfigResult(
-                Boolean.TRUE.equals(config.getPasswordResetEnabled()) && mailConfigured && entryMatched,
+                Boolean.TRUE.equals(config.getPasswordResetEnabled()) && !Boolean.FALSE.equals(config.getPasswordLoginEnable())
+                        && mailConfigured && entryMatched,
                 mailConfigured);
     }
 
@@ -75,7 +78,8 @@ public class PasswordResetService {
                 || !Boolean.TRUE.equals(user.getEmailVerified()) || user.getEmail() == null) {
             return;
         }
-        if (externalAccountPolicy.isExternallyManaged(user.getId())) {
+        if (!LoginPolicy.allows(user.getLoginPolicy(), LoginType.PASSWORD)
+                || externalAccountPolicy.isExternallyManaged(user.getId())) {
             return;
         }
         try {
@@ -122,7 +126,7 @@ public class PasswordResetService {
 
     private void ensureEnabled(String entry) {
         SystemConfigDTO config = systemConfigLoader.loadSystemConfig();
-        if (!Boolean.TRUE.equals(config.getPasswordResetEnabled())
+        if (Boolean.FALSE.equals(config.getPasswordLoginEnable()) || !Boolean.TRUE.equals(config.getPasswordResetEnabled())
                 || !LoginEntryPathUtils.matchesSecureLoginEntry(config.getSecureLoginEntry(), entry)) {
             throw new BizException(ErrorCode.BIZ_PASSWORD_RESET_DISABLED);
         }

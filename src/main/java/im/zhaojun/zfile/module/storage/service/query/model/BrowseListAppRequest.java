@@ -6,6 +6,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * 文件列表应用服务请求。
  *
@@ -32,6 +34,10 @@ public class BrowseListAppRequest {
     private boolean rewriteFileUrl;
 
     private boolean foldersOnly;
+
+    private boolean deferUrls;
+
+    private List<String> urlNames;
 
     private String shareKey;
 

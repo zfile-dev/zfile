@@ -6,6 +6,8 @@ import im.zhaojun.zfile.core.util.*;
 import im.zhaojun.zfile.core.util.json.JsonUtil;
 import im.zhaojun.zfile.core.exception.biz.CorsBizException;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.module.storage.annotation.FileOperatorCheck;
+import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
 import im.zhaojun.zfile.module.storage.constant.S3MultipartConstants;
 import im.zhaojun.zfile.module.storage.constant.StorageSourceConnectionProperties;
 import im.zhaojun.zfile.module.storage.model.bo.S3MultipartTokenPayload;
@@ -165,9 +167,24 @@ public abstract class AbstractS3BaseFileService<P extends S3BaseParam> extends A
 
     @Override
     public List<FileItemResult> listForBrowse(BrowseDirectory location) {
+        return listObjects(location, shouldGenerateFileDownloadUrl());
+    }
+
+    @Override
+    public boolean canDeferPresigning() {
+        return isProxyDownloadEnabled() ? super.canDeferPresigning() : !isDirectDownloadUrlPermanent();
+    }
+
+    @Override
+    @FileOperatorCheck(FileOperatorTypeEnum.AVAILABLE)
+    public List<FileItemResult> listMetadataForBrowse(BrowseDirectory location) {
+        return listObjects(location, false);
+    }
+
+    private List<FileItemResult> listObjects(BrowseDirectory location, boolean issueUrls) {
         StoragePath directory = location.getStoragePath();
         List<Entry> entries = driver().list(directory, StorageContextFlag.FOLDERS_ONLY.isActive());
-        return toFileList(entries, location.getVisiblePath(), directory, shouldGenerateFileDownloadUrl());
+        return toFileList(entries, location.getVisiblePath(), directory, issueUrls);
     }
 
     @Override

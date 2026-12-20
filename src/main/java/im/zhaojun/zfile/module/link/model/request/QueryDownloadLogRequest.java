@@ -1,13 +1,10 @@
 package im.zhaojun.zfile.module.link.model.request;
 
 import im.zhaojun.zfile.core.model.request.PaginationRequest;
-import im.zhaojun.zfile.core.util.DateUtils;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-import org.springframework.format.annotation.DateTimeFormat;
 
-import java.util.Date;
 import java.util.List;
 
 /**
@@ -32,9 +29,8 @@ public class QueryDownloadLogRequest extends PaginationRequest {
     @Schema(title="短链 key")
     private String shortKey;
 
-    @Schema(title="访问时间")
-    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private List<Date> searchDate;
+    @Schema(title="访问时间", description = "起止日期 yyyy-MM-dd，含首尾两天，时区 GMT+8")
+    private List<String> searchDate;
 
     @Schema(title="访问 ip")
     private String ip;
@@ -44,13 +40,5 @@ public class QueryDownloadLogRequest extends PaginationRequest {
 
     @Schema(title="访问 referer")
     private String referer;
-
-    public Date getDateFrom() {
-        return DateUtils.beginOfFirstDay(searchDate);
-    }
-
-    public Date getDateTo() {
-        return DateUtils.endOfLastDay(searchDate);
-    }
 
 }

@@ -15,6 +15,7 @@ import im.zhaojun.zfile.module.password.service.PasswordConfigService;
 import im.zhaojun.zfile.module.readme.model.ResolvedReadme;
 import im.zhaojun.zfile.module.readme.service.ReadmeConfigService;
 import im.zhaojun.zfile.module.storage.constant.ReservedStorageKeywords;
+import im.zhaojun.zfile.module.storage.context.StorageAccessScope;
 import im.zhaojun.zfile.module.storage.context.StorageSourceContext;
 import im.zhaojun.zfile.module.storage.convert.StorageSourceConvert;
 import im.zhaojun.zfile.module.storage.event.StorageSourceCopyEvent;
@@ -516,6 +517,13 @@ public class StorageSourceService {
 
 
     public StorageSourceConfigResult getStorageConfigSource(FileListConfigRequest fileListConfigRequest) {
+        // 密码校验、目录缓存键和 README 下载地址必须使用同一个用户根目录。
+        try (StorageAccessScope ignored = StorageAccessScope.open()) {
+            return resolveStorageConfig(fileListConfigRequest);
+        }
+    }
+
+    private StorageSourceConfigResult resolveStorageConfig(FileListConfigRequest fileListConfigRequest) {
         String storageKey = fileListConfigRequest.getStorageKey();
 
         StorageSource storageSource = findByStorageKey(storageKey);

@@ -186,6 +186,9 @@ public class StorageSourceAllParamDTO implements Serializable {
     @Schema(title = "下载重定向模式", example = "true")
     private boolean redirectMode;
 
+    @Schema(title = "CloudDrive2 对外下载地址", example = "https://drive.example.com")
+    private String cloudDrive2PublicUrl;
+
     @Schema(title = "FTP 模式", example = "passive")
     private String ftpMode;
 

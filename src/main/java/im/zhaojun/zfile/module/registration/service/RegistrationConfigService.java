@@ -76,6 +76,23 @@ public class RegistrationConfigService {
                 && !Boolean.TRUE.equals(mailConfigService.getConfigResult().getConfigured())) {
             throw new BizException(ErrorCode.BIZ_MAIL_CONFIG_INVALID);
         }
+        update.setRegistrationEnabled(request.getRegistrationEnabled());
+        update.setRegistrationEmailVerificationEnabled(request.getRegistrationEmailVerificationEnabled());
+        update.setRegistrationInviteRequired(request.getRegistrationInviteRequired());
+        update.setRegistrationImageCaptchaEnabled(request.getRegistrationImageCaptchaEnabled());
+        update.setRegistrationEmailCodeExpireMinutes(request.getRegistrationEmailCodeExpireMinutes());
+        update.setRegistrationEmailCodeResendSeconds(request.getRegistrationEmailCodeResendSeconds());
+        if (Boolean.TRUE.equals(request.getRegistrationEnabled())
+                || request.getRegistrationTurnstileEnabled() != null
+                || request.getRegistrationTurnstileSiteKey() != null
+                || request.getRegistrationTurnstileSecretKey() != null
+                || request.getClearRegistrationTurnstileSecretKey() != null
+                || request.getRegistrationTurnstileToken() != null) {
+            applyTurnstile(request, clientIp, update);
+        }
+    }
+
+    private void applyTurnstile(UpdateRegistrationConfigRequest request, String clientIp, SystemConfigDTO update) {
         SystemConfigDTO current = systemConfigService.getSystemConfig();
         TurnstileConfig currentTurnstile = new TurnstileConfig(
                 Boolean.TRUE.equals(current.getRegistrationTurnstileEnabled()),
@@ -94,10 +111,6 @@ public class RegistrationConfigService {
         }
         turnstileVerifyService.verifyConfigIfChanged(currentTurnstile, turnstile,
                 request.getRegistrationTurnstileToken(), clientIp, TURNSTILE_CONFIG_ACTION);
-        update.setRegistrationEnabled(request.getRegistrationEnabled());
-        update.setRegistrationEmailVerificationEnabled(request.getRegistrationEmailVerificationEnabled());
-        update.setRegistrationInviteRequired(request.getRegistrationInviteRequired());
-        update.setRegistrationImageCaptchaEnabled(request.getRegistrationImageCaptchaEnabled());
         update.setRegistrationTurnstileEnabled(request.getRegistrationTurnstileEnabled());
         if (request.getRegistrationTurnstileSiteKey() != null) {
             update.setRegistrationTurnstileSiteKey(turnstile.siteKey());
@@ -106,8 +119,6 @@ public class RegistrationConfigService {
                 || StringUtils.isNotBlank(request.getRegistrationTurnstileSecretKey())) {
             update.setRegistrationTurnstileSecretKey(turnstile.secretKey());
         }
-        update.setRegistrationEmailCodeExpireMinutes(request.getRegistrationEmailCodeExpireMinutes());
-        update.setRegistrationEmailCodeResendSeconds(request.getRegistrationEmailCodeResendSeconds());
     }
 
     /**

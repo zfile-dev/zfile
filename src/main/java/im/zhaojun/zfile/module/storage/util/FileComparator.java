@@ -14,6 +14,8 @@ import java.util.Comparator;
  */
 public class FileComparator implements Comparator<FileItemResult> {
 
+    private static final NaturalOrderComparator NAME_ORDER = new NaturalOrderComparator();
+
     private final String sortBy;
 
     private final String order;
@@ -58,16 +60,15 @@ public class FileComparator implements Comparator<FileItemResult> {
                                    FileItemResult o2,
                                    FileTypeEnum o1Type,
                                    FileTypeEnum o2Type) {
-        NaturalOrderComparator naturalOrderComparator = new NaturalOrderComparator();
         int result = switch (sortBy) {
             case "time" -> CompareUtil.compare(o1.getTime(), o2.getTime());
             case "size" -> CompareUtil.compare(o1.getSize(), o2.getSize());
-            default -> naturalOrderComparator.compare(o1.getName(), o2.getName());
+            default -> NAME_ORDER.compare(o1.getName(), o2.getName());
         };
 
         // 不按目录优先时，同排序值的文件和目录再按名称排序，保证结果稳定。
         if (result == 0 && !o1Type.equals(o2Type) && !"name".equals(sortBy)) {
-            result = naturalOrderComparator.compare(o1.getName(), o2.getName());
+            result = NAME_ORDER.compare(o1.getName(), o2.getName());
         }
 
         return "asc".equals(order) ? result : -result;

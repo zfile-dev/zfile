@@ -3,6 +3,7 @@ package im.zhaojun.zfile.module.config.model.request;
 import im.zhaojun.zfile.module.config.model.dto.LinkExpireDTO;
 import im.zhaojun.zfile.module.link.model.enums.RefererTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Min;
 import lombok.Data;
 
 import java.util.List;
@@ -51,9 +52,11 @@ public class UpdateLinkSettingRequest {
     private Boolean showPathLink;
 
     @Schema(title = "单 IP 请求统计窗口（秒）", example = "60")
+    @Min(value = 0, message = "下载限流参数不能小于 0")
     private Integer linkLimitSecond;
 
     @Schema(title = "单 IP 请求上限（直链和短链合计）", example = "10")
+    @Min(value = 0, message = "下载限流参数不能小于 0")
     private Integer linkDownloadLimit;
 
     @Schema(title = "短链过期时间设置", example = LinkExpireDTO.OPTIONS_EXAMPLE)

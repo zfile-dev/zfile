@@ -46,6 +46,19 @@ class SsoManagerController {
 
     private final OidcDiscoveryService oidcDiscoveryService;
 
+    public record LoginOption(Integer id, String name, boolean enabled) {
+
+    }
+
+    @GetMapping("/login-options")
+    @Operation(summary = "登录策略可选择的单点登录应用")
+    public AjaxJson<List<LoginOption>> loginOptions() {
+        return AjaxJson.getSuccessData(ssoQueryService.list().stream()
+                .map(app -> new LoginOption(app.getId(), app.getName(),
+                        Boolean.TRUE.equals(app.getEnabled()) && Boolean.TRUE.equals(app.getIdentityConfigConfirmed())))
+                .toList());
+    }
+
     /**
      * 查询全部 SSO 服务商配置。
      *

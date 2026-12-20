@@ -53,7 +53,7 @@ class McpSystemTools implements McpToolContributor {
 
     /** MCP 永久禁止写入的系统配置字段，任何配置分组贡献者声明它们均会在启动期失败。 */
     private static final Set<String> FORBIDDEN_CONFIG_FIELDS = Set.of(
-            "authCode", "mcpEnabled", "mcpScopes", "twoFactorEnable", "passkeyEnable", "passkeyAutoLogin");
+            "authCode", "mcpEnabled", "mcpScopes", "twoFactorEnable", "passwordLoginEnable", "passkeyEnable", "passkeyAutoLogin");
 
     private final Map<String, Section> sectionIndex;
 

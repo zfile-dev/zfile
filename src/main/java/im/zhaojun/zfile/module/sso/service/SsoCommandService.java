@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.sso.service;
 
+import cn.hutool.crypto.SecureUtil;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
@@ -10,17 +11,20 @@ import im.zhaojun.zfile.module.sso.mapper.UserSsoBindingMapper;
 import im.zhaojun.zfile.module.sso.model.entity.SsoConfig;
 import im.zhaojun.zfile.module.sso.model.enums.SsoProtocolType;
 import im.zhaojun.zfile.module.sso.model.request.PatchSsoConfigRequest;
+import im.zhaojun.zfile.module.user.service.login.LoginPolicy;
+import im.zhaojun.zfile.module.user.service.login.UserLoginPolicyService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.util.StringUtils;
 import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
-import java.util.HashSet;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -32,6 +36,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 @CacheConfig(cacheNames = SsoQueryService.SSO_CONFIG_CACHE_KEY)
 public class SsoCommandService {
+
+    private final UserLoginPolicyService loginPolicies;
 
     private final SsoConfigMapper ssoConfigMapper;
 
@@ -75,6 +81,12 @@ public class SsoCommandService {
         return persistConfig(updated, current);
     }
 
+    static String directorySource(SsoConfig config) {
+        String tenant = config.getProtocolType() == SsoProtocolType.DINGTALK
+                ? config.getClientId() : config.getWeworkCorpId() + ":" + config.getWeworkAgentId();
+        return SecureUtil.sha256(config.getProtocolType() + ":" + tenant);
+    }
+
     private SsoConfig persistConfig(SsoConfig ssoConfig, SsoConfig current) {
         if (ssoConfig.getProtocolType() == SsoProtocolType.WEWORK
                 && !StringUtils.hasText(ssoConfig.getWeworkCorpSecret()) && current != null) {
@@ -87,6 +99,12 @@ public class SsoCommandService {
         }
 
         boolean isCreate = ssoConfig.getId() == null;
+        if (ssoConfig.getDefaultLoginPolicy() == null) {
+            ssoConfig.setDefaultLoginPolicy(current == null ? LoginPolicy.INHERIT : current.getDefaultLoginPolicy());
+        }
+        if (current == null || !Objects.equals(current.getDefaultLoginPolicy(), ssoConfig.getDefaultLoginPolicy())) {
+            loginPolicies.validate(ssoConfig.getDefaultLoginPolicy(), true);
+        }
         if (!isCreate) {
             rejectIdentityKeyChanges(ssoConfig, current);
             if (current != null) {
@@ -98,6 +116,15 @@ public class SsoCommandService {
             ssoConfigMapper.insert(ssoConfig);
         } else {
             ssoConfigMapper.updateById(ssoConfig);
+            if (current != null && Boolean.TRUE.equals(current.getEnabled())
+                    && (!Boolean.TRUE.equals(ssoConfig.getEnabled()) || !Boolean.TRUE.equals(ssoConfig.getIdentityConfigConfirmed()))) {
+                loginPolicies.restrictProvider(current.getId());
+            }
+            if (current != null && (current.getProtocolType() == SsoProtocolType.DINGTALK
+                    || current.getProtocolType() == SsoProtocolType.WEWORK)
+                    && !directorySource(current).equals(directorySource(ssoConfig))) {
+                ssoConfigMapper.resetDirectorySchedule(ssoConfig.getId());
+            }
         }
         auditLogService.success(AuditLogActionEnum.SSO_CONFIG_SAVE, "SSO", ssoConfig.getId(),
                 ssoConfig.getProvider(), (isCreate ? "新增" : "更新") + " SSO 服务商配置",
@@ -108,6 +135,7 @@ public class SsoCommandService {
     private static SsoConfig copyOf(SsoConfig source) {
         SsoConfig copy = new SsoConfig();
         copy.setId(source.getId());
+        copy.setDefaultLoginPolicy(source.getDefaultLoginPolicy());
         copy.setProvider(source.getProvider());
         copy.setName(source.getName());
         copy.setIcon(source.getIcon());
@@ -128,7 +156,6 @@ public class SsoCommandService {
         copy.setDisplayNameField(source.getDisplayNameField());
         copy.setUsernameField(source.getUsernameField());
         copy.setEmailField(source.getEmailField());
-        copy.setAvatarField(source.getAvatarField());
         copy.setUnboundPolicy(source.getUnboundPolicy());
         copy.setIdentityConfigConfirmed(source.getIdentityConfigConfirmed());
         copy.setEnabled(source.getEnabled());
@@ -137,6 +164,9 @@ public class SsoCommandService {
     }
 
     private static void applyPatch(SsoConfig target, PatchSsoConfigRequest patch) {
+        if (patch.getDefaultLoginPolicy() != null) {
+            target.setDefaultLoginPolicy(patch.getDefaultLoginPolicy());
+        }
         if (patch.getProvider() != null) {
             target.setProvider(patch.getProvider());
         }
@@ -197,9 +227,6 @@ public class SsoCommandService {
         if (patch.getEmailField() != null) {
             target.setEmailField(patch.getEmailField());
         }
-        if (patch.getAvatarField() != null) {
-            target.setAvatarField(patch.getAvatarField());
-        }
         if (patch.getUnboundPolicy() != null) {
             target.setUnboundPolicy(patch.getUnboundPolicy());
         }
@@ -254,6 +281,7 @@ public class SsoCommandService {
         if (userSsoBindingMapper.countByConfigId(id) > 0) {
             throw new BizException(ErrorCode.BIZ_SSO_CONFIG_HAS_BINDINGS);
         }
+        ssoConfigMapper.deleteDirectoryHistory(id);
         ssoConfigMapper.deleteById(id);
         auditLogService.success(AuditLogActionEnum.SSO_CONFIG_DELETE, "SSO", id,
                 ssoConfig.getProvider(), "删除 SSO 服务商配置", buildAuditDetail(ssoConfig, null));
@@ -316,7 +344,7 @@ public class SsoCommandService {
         addConfigChange(changes, "displayNameField", oldConfig, newConfig, SsoConfig::getDisplayNameField);
         addConfigChange(changes, "usernameField", oldConfig, newConfig, SsoConfig::getUsernameField);
         addConfigChange(changes, "emailField", oldConfig, newConfig, SsoConfig::getEmailField);
-        addConfigChange(changes, "avatarField", oldConfig, newConfig, SsoConfig::getAvatarField);
+        addConfigChange(changes, "defaultLoginPolicy", oldConfig, newConfig, SsoConfig::getDefaultLoginPolicy);
         addConfigChange(changes, "unboundPolicy", oldConfig, newConfig, SsoConfig::getUnboundPolicy);
         addConfigChange(changes, "identityConfigConfirmed", oldConfig, newConfig,
                 SsoConfig::getIdentityConfigConfirmed);
@@ -365,6 +393,18 @@ public class SsoCommandService {
             config.setJwksUrl(null);
             config.setSubjectField(null);
             config.setScope("");
+        } else if (config.getProtocolType() == SsoProtocolType.DINGTALK) {
+            if (!StringUtils.hasText(config.getClientId()) || !StringUtils.hasText(config.getClientSecret())) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "钉钉必须配置 Client ID 和 Client Secret");
+            }
+            config.setAuthUrl(DingTalkIdentityService.AUTHORIZE_URL);
+            config.setTokenUrl(DingTalkIdentityService.TOKEN_URL);
+            config.setUserInfoUrl(DingTalkIdentityService.USER_INFO_URL);
+            config.setScope(DingTalkIdentityService.SCOPE);
+            config.setSubjectField(null);
+            config.setIssuer(null);
+            config.setDiscoveryUrl(null);
+            config.setJwksUrl(null);
         } else if (config.getProtocolType() == SsoProtocolType.OIDC) {
             if (!StringUtils.hasText(config.getClientId()) || !StringUtils.hasText(config.getClientSecret())
                     || !StringUtils.hasText(config.getAuthUrl()) || !StringUtils.hasText(config.getTokenUrl())) {
@@ -423,9 +463,11 @@ public class SsoCommandService {
             return;
         }
         boolean changed = current.getProtocolType() != updated.getProtocolType()
-                || !java.util.Objects.equals(current.getIssuer(), updated.getIssuer())
-                || !java.util.Objects.equals(current.getClientId(), updated.getClientId())
-                || !java.util.Objects.equals(current.getSubjectField(), updated.getSubjectField());
+                || (current.getProtocolType() == SsoProtocolType.WEWORK
+                    && !Objects.equals(current.getWeworkCorpId(), updated.getWeworkCorpId()))
+                || !Objects.equals(current.getIssuer(), updated.getIssuer())
+                || !Objects.equals(current.getClientId(), updated.getClientId())
+                || !Objects.equals(current.getSubjectField(), updated.getSubjectField());
         if (changed) {
             throw new BizException(ErrorCode.BIZ_SSO_IDENTITY_CONFIG_LOCKED);
         }

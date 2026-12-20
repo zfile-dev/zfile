@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.link.model.request;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -44,6 +45,7 @@ public class ShortLinkResult {
     private Date createDate;
 
     @Schema(title = "过期时间", example = "2021-11-23 10:05")
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private Date expireDate;
 
     @Schema(title = "是否已过期")

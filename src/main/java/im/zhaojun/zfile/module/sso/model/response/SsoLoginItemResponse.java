@@ -7,6 +7,8 @@ import lombok.Data;
 @Data
 public class SsoLoginItemResponse {
 
+    private Integer id;
+
     @Schema(title = "OIDC/OAuth2 厂商名", example = "Logto", description = "简称，仅可包含数字、字母，-，_")
     private String provider;
 

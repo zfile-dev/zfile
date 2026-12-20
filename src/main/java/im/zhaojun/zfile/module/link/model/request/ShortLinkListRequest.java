@@ -5,9 +5,6 @@ import im.zhaojun.zfile.core.model.request.PaginationRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-import org.springframework.format.annotation.DateTimeFormat;
-
-import java.util.Date;
 
 /**
  * 当前用户短链列表分页请求对象.
@@ -28,16 +25,14 @@ public class ShortLinkListRequest extends PaginationRequest {
     @Schema(title = "存储源 key")
     private String storageKey;
 
-    @Schema(title = "创建时间起始", example = "2024-01-01 00:00:00")
-    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private Date createDateStart;
+    @Schema(title = "创建时间起始", example = "2024-01-01", description = "GMT+8，包含起始日期")
+    private String createDateStart;
 
-    @Schema(title = "创建时间结束", example = "2024-01-31 23:59:59")
-    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
-    private Date createDateEnd;
+    @Schema(title = "创建时间结束", example = "2024-01-31", description = "GMT+8，包含结束日期整天")
+    private String createDateEnd;
 
     public void handleDefaultValue() {
-        normalizePagination();
+        validatePagination();
         if (StrUtil.isBlank(status)) {
             status = "all";
         }

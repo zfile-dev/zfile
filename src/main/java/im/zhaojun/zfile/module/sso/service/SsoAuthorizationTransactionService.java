@@ -41,6 +41,8 @@ public class SsoAuthorizationTransactionService {
 
     private final Clock clock;
 
+    private final SsoLicenseDomain licenseDomain;
+
     /**
      * 创建授权事务。
      *
@@ -65,6 +67,7 @@ public class SsoAuthorizationTransactionService {
                 targetUserId,
                 codeVerifier,
                 nonce,
+                licenseDomain.capture(),
                 Instant.now(clock).plusSeconds(TIMEOUT_SECONDS)
         );
         transactions.put(state, transaction);
@@ -94,6 +97,7 @@ public class SsoAuthorizationTransactionService {
                     provider, stateHash(state), transactions.size(), transaction == null ? "NOT_FOUND" : "INVALID");
             throw new ErrorPageBizException(ErrorCode.BIZ_SSO_AUTH_TRANSACTION_INVALID);
         }
+        licenseDomain.restore(transaction.licenseDomain());
         return transaction;
     }
 

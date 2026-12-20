@@ -97,6 +97,28 @@
         where id = #{row.id,jdbcType=INTEGER}
     </update>
 
+    <select id="selectPermissionTargets" resultMap="BaseResultMap">
+        select a.id, a.user_id, a.storage_source_id, a.enable, a.permissions
+        from user_storage_source a
+        join `user` u on u.id = a.user_id
+        where a.storage_source_id = #{storageId}
+          and a.user_id in
+        <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+            #{userId}
+        </foreach>
+        order by a.user_id
+        <if test="_databaseId == 'mysql' or _databaseId == 'postgresql'">
+            for update
+        </if>
+    </select>
+
+    <update id="updateOperationPermissions">
+        update user_storage_source
+        set permissions = #{row.permissions,jdbcType=VARCHAR,typeHandler=im.zhaojun.zfile.core.config.mybatis.CollectionStrTypeHandler}
+        <if test="enableAccess">, `enable` = true</if>
+        where id = #{row.id} and user_id = #{row.userId} and storage_source_id = #{row.storageSourceId}
+    </update>
+
     <select id="selectByStorageId" resultMap="BaseResultMap">
         select *
         from user_storage_source

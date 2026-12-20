@@ -67,6 +67,7 @@ public class FrontIndexController {
         }
         if (guestHomepageMode == GuestHomepageModeEnum.REDIRECT_LOGIN) {
             return ResponseEntity.status(302)
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
                     .header(HttpHeaders.LOCATION, guestHomepageService.getGuestLoginRedirectUrl(systemConfig))
                     .build();
         }

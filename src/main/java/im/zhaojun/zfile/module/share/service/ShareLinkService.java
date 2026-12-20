@@ -3,7 +3,6 @@ package im.zhaojun.zfile.module.share.service;
 import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.metadata.OrderItem;
 import im.zhaojun.zfile.core.util.json.JsonUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -11,6 +10,7 @@ import im.zhaojun.zfile.core.config.ZFileProperties;
 import im.zhaojun.zfile.core.util.ClientIpUtils;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.model.request.QueryDateRange;
 import im.zhaojun.zfile.core.util.DateUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.user.util.ZFileAuthUtil;
@@ -337,6 +337,7 @@ public class ShareLinkService {
      * 获取用户创建的分享列表（分页）
      */
     public Page<ShareLinkResult> getUserShareList(ShareLinkListRequest request) {
+        request.validatePagination();
         request.handleDefaultValue();
 
         Integer currentUserId = ZFileAuthUtil.getCurrentUserId();
@@ -352,8 +353,7 @@ public class ShareLinkService {
         queryWrapper.eq(ShareLink::getUserId, currentUserId);
 
         Page<ShareLink> page = shareLinkMapper.selectPage(
-                new Page<ShareLink>(request.getPage(), request.getLimit()).addOrder(OrderItem.desc("create_date")),
-                queryWrapper);
+                new Page<>(request.getPage(), request.getLimit()), queryWrapper);
         return buildShareResultPage(page, false, true);
     }
 
@@ -365,7 +365,8 @@ public class ShareLinkService {
     }
 
     public Page<ShareLinkResult> getAdminShareList(ShareLinkListRequest request, int maxLimit) {
-        request.handleDefaultValue(maxLimit);
+        request.validatePagination(maxLimit);
+        request.handleDefaultValue();
 
         LambdaQueryWrapper<ShareLink> queryWrapper = buildAdminShareListQueryWrapper(request);
         Page<ShareLink> page = shareLinkMapper.selectPage(
@@ -405,14 +406,13 @@ public class ShareLinkService {
 
         LambdaQueryWrapper<ShareLink> queryWrapper = buildShareListQueryWrapper(request);
         queryWrapper.eq(ShareLink::getUserId, currentUserId);
-        queryWrapper.orderByDesc(ShareLink::getCreateDate);
         return buildShareResults(shareLinkMapper.selectList(queryWrapper), false, false);
     }
 
     private LambdaQueryWrapper<ShareLink> buildAdminShareListQueryWrapper(ShareLinkListRequest request) {
         LambdaQueryWrapper<ShareLink> queryWrapper = buildShareListQueryWrapper(request);
         LinkListQuerySupport.applyUserFilter(queryWrapper, ShareLink::getUserId, request.getUserId(), request.getUserKeyword());
-        return queryWrapper.orderByDesc(ShareLink::getCreateDate, ShareLink::getId);
+        return queryWrapper;
     }
 
     private LambdaQueryWrapper<ShareLink> buildShareListQueryWrapper(ShareLinkListRequest request) {
@@ -430,8 +430,8 @@ public class ShareLinkService {
         }
 
         LinkListQuerySupport.applyStatus(queryWrapper, request.getStatus(), ShareLink::getExpireDate, new Date());
-        LinkListQuerySupport.applyCreateDateRange(queryWrapper, ShareLink::getCreateDate,
-                request.getCreateDateStart(), request.getCreateDateEnd());
+        QueryDateRange.creation(request.getCreateDateStart(), request.getCreateDateEnd())
+                .applyTo(queryWrapper, ShareLink::getCreateDate);
 
         switch (request.getIgnoreFolderPassword()) {
             case "all" -> {
@@ -443,7 +443,7 @@ public class ShareLinkService {
                     "不支持的忽略文件夹密码筛选值: " + request.getIgnoreFolderPassword());
         }
 
-        return queryWrapper;
+        return queryWrapper.orderByDesc(ShareLink::getCreateDate, ShareLink::getId);
     }
 
     private Page<ShareLinkResult> buildShareResultPage(Page<ShareLink> page,

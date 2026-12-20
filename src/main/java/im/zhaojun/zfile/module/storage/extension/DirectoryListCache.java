@@ -72,6 +72,11 @@ public interface DirectoryListCache {
             return new Result(items, null, false);
         }
 
+        /** 驱动本身只列元数据时，即使没有启用缓存也需要按读者签发链接。 */
+        public Result asMetadataOnly() {
+            return metadataOnly ? this : new Result(items, cacheInfo, true);
+        }
+
     }
 
 }

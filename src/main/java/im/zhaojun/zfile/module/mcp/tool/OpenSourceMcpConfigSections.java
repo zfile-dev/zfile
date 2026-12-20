@@ -11,6 +11,7 @@ import im.zhaojun.zfile.module.config.model.request.UpdateSecuritySettingRequest
 import im.zhaojun.zfile.module.config.model.request.UpdateSessionConfigRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateSiteSettingRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateUploadSettingRequest;
+import im.zhaojun.zfile.module.storage.constant.S3MultipartConstants;
 import im.zhaojun.zfile.module.config.model.request.UpdateViewSettingRequest;
 import im.zhaojun.zfile.module.config.model.result.AccessConfigResult;
 import im.zhaojun.zfile.module.config.model.result.LinkConfigResult;
@@ -113,6 +114,7 @@ class OpenSourceMcpConfigSections implements McpConfigSectionContributor {
             .choice("actionMode", "PC 端操作菜单模式", "context", "toolbar", "both")
             .choice("mobileActionMode", "移动端操作菜单模式", "context", "toolbar", "both")
             .string("onlyOfficeUrl", "OnlyOffice 服务地址")
+            .string("onlyOfficeCallbackBaseUrl", "OnlyOffice 安全回调地址")
             .string("onlyOfficeSecret", "OnlyOffice JWT 密钥（只写）")
             .string("kkFileViewUrl", "kkFileView 服务地址")
             .string("kkFileViewOpenMode", "kkFileView 打开方式（iframe 或 newTab）")
@@ -209,7 +211,7 @@ class OpenSourceMcpConfigSections implements McpConfigSectionContributor {
             .longInt("tusMaxUploadSize", "tus 单文件最大上传大小（字节）", 1L, Long.MAX_VALUE)
             .integer("maxFileUploads", "最大同时上传文件数", 1, Integer.MAX_VALUE)
             .integer("onedriveChunkSize", "OneDrive 上传分片大小（字节）", 1, Integer.MAX_VALUE)
-            .integer("s3ChunkSize", "S3 上传分片大小（字节）", 1, Integer.MAX_VALUE)
+            .integer("s3ChunkSize", "S3 上传分片大小（字节）", (int) S3MultipartConstants.MIN_PART_SIZE, Integer.MAX_VALUE)
             .integer("upyunChunkSize", "又拍云上传分片大小（字节）", 1, Integer.MAX_VALUE)
             .string("uploadIgnorePatterns", "上传忽略文件规则，换行分隔")
             .requireNonEmpty();
@@ -303,7 +305,7 @@ class OpenSourceMcpConfigSections implements McpConfigSectionContributor {
     private void patchAccess(ObjectNode fields) {
         UpdateAccessSettingRequest request = requestBinding.read(fields, UpdateAccessSettingRequest.class, "fields");
         requestBinding.validateProperties(request, fields.propertyNames(), "fields");
-        adminConfigApplicationService.updateAccessSetting(request, currentHttpRequest(), true);
+        adminConfigApplicationService.updateAccessSetting(request, currentHttpRequest());
     }
 
     private JsonNode readSecurity() {
@@ -313,7 +315,7 @@ class OpenSourceMcpConfigSections implements McpConfigSectionContributor {
     private void patchSecurity(ObjectNode fields) {
         UpdateSecuritySettingRequest request = requestBinding.read(fields, UpdateSecuritySettingRequest.class, "fields");
         requestBinding.validateProperties(request, fields.propertyNames(), "fields");
-        adminConfigApplicationService.updateSecuritySetting(request, ClientIpUtils.getClientIp(currentHttpRequest()), true);
+        adminConfigApplicationService.updateSecuritySetting(request, ClientIpUtils.getClientIp(currentHttpRequest()));
     }
 
     private JsonNode readRegistration() {
@@ -338,7 +340,7 @@ class OpenSourceMcpConfigSections implements McpConfigSectionContributor {
     private void patchSession(ObjectNode fields) {
         UpdateSessionConfigRequest request = requestBinding.read(fields, UpdateSessionConfigRequest.class, "fields");
         requestBinding.validateProperties(request, fields.propertyNames(), "fields");
-        adminConfigApplicationService.updateSessionSetting(request, true);
+        adminConfigApplicationService.updateSessionSetting(request);
     }
 
     private JsonNode readLink() {

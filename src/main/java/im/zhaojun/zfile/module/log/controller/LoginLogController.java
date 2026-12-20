@@ -2,13 +2,16 @@ package im.zhaojun.zfile.module.log.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckRole;
-import cn.hutool.core.util.ObjUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.OrderItem;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.github.xiaoymin.knife4j.annotations.ApiOperationSupport;
 import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.model.request.PaginationRequest;
+import im.zhaojun.zfile.core.model.request.QueryDateRange;
 import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
@@ -31,6 +34,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import java.util.List;
@@ -84,6 +88,7 @@ public class LoginLogController {
     @Operation(summary = "登录日志列表")
     @ResponseBody
     public AjaxJson<List<LoginLog>> list(@ModelAttribute QueryLoginLogRequest queryLoginLogRequest) {
+        queryLoginLogRequest.validatePagination(PaginationRequest.ADMIN_MAX_LIMIT);
         Page<LoginLog> pages = new Page<LoginLog>(queryLoginLogRequest.getPage(), queryLoginLogRequest.getLimit())
                 .addOrder(OrderItem.desc("create_time"), OrderItem.desc("id"));
 
@@ -132,6 +137,8 @@ public class LoginLogController {
      *
      * @param   queryLoginLogRequest
      *          登录日志查询条件
+     * @param   confirmAll
+     *          是否明确确认删除全部日志
      * @return  删除结果
      */
     @ApiOperationSupport(order = 6)
@@ -140,8 +147,13 @@ public class LoginLogController {
     @DemoDisable
     @ResponseBody
     public AjaxJson<Void> batchDeleteBySearchParams(
-            @RequestBody QueryLoginLogRequest queryLoginLogRequest) {
-        loginLogService.deleteByQueryWrapper(buildQueryWrapper(queryLoginLogRequest));
+            @RequestBody QueryLoginLogRequest queryLoginLogRequest,
+            @RequestParam(defaultValue = "false") boolean confirmAll) {
+        LambdaQueryWrapper<LoginLog> query = buildQueryWrapper(queryLoginLogRequest);
+        if (query.isEmptyOfNormal() != confirmAll) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "请核对筛选条件，删除全部日志需要明确确认");
+        }
+        loginLogService.deleteByQueryWrapper(query);
         return AjaxJson.getSuccess();
     }
 
@@ -153,15 +165,15 @@ public class LoginLogController {
      * @return  登录日志查询条件
      */
     private LambdaQueryWrapper<LoginLog> buildQueryWrapper(QueryLoginLogRequest request) {
-        return new LambdaQueryWrapper<LoginLog>()
+        LambdaQueryWrapper<LoginLog> queryWrapper = new LambdaQueryWrapper<LoginLog>()
                 .like(StringUtils.isNotEmpty(request.getUsername()), LoginLog::getUsername, request.getUsername())
                 .like(StringUtils.isNotEmpty(request.getPassword()), LoginLog::getPassword, request.getPassword())
                 .like(StringUtils.isNotEmpty(request.getIp()), LoginLog::getIp, request.getIp())
                 .like(StringUtils.isNotEmpty(request.getUserAgent()), LoginLog::getUserAgent, request.getUserAgent())
                 .like(StringUtils.isNotEmpty(request.getReferer()), LoginLog::getReferer, request.getReferer())
-                .like(StringUtils.isNotEmpty(request.getResult()), LoginLog::getResult, request.getResult())
-                .ge(ObjUtil.isNotEmpty(request.getDateFrom()), LoginLog::getCreateTime, request.getDateFrom())
-                .le(ObjUtil.isNotEmpty(request.getDateTo()), LoginLog::getCreateTime, request.getDateTo());
+                .like(StringUtils.isNotEmpty(request.getResult()), LoginLog::getResult, request.getResult());
+        QueryDateRange.days(request.getSearchDate()).applyTo(queryWrapper, LoginLog::getCreateTime);
+        return queryWrapper;
     }
 
 }

@@ -42,7 +42,7 @@ public class FavoriteListRequest extends PageQueryRequest {
             Set.of("create_time", "file_name", "file_path", "file_type", "storage_id");
 
     public void handleDefaultValue() {
-        normalizePagination();
+        validatePagination();
         if (getOrderBy() == null || !SORTABLE_COLUMNS.contains(getOrderBy())) {
             setOrderBy("create_time");
         }

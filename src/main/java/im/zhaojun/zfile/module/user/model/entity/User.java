@@ -14,6 +14,8 @@ import java.util.Set;
 @TableName(value = "`user`", autoResultMap = true)
 public class User implements Serializable {
 
+    private String loginPolicy;
+
     private static final long serialVersionUID = 1L;
 
     @TableId(value = "id", type = IdType.AUTO)

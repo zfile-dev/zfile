@@ -1,11 +1,8 @@
 package im.zhaojun.zfile.module.config.service;
 
 import im.zhaojun.zfile.core.util.HtmlTemplateUtils;
-import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.user.util.LoginEntryPathUtils;
-import jakarta.annotation.Resource;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 /**
@@ -13,7 +10,6 @@ import org.springframework.stereotype.Service;
  *
  * @author zhaojun
  */
-@Slf4j
 @Service
 public class GuestHomepageService {
 
@@ -27,9 +23,6 @@ public class GuestHomepageService {
 
     private static final String CUSTOM_TEXT_TEMPLATE = HtmlTemplateUtils.loadTemplate(TEMPLATE_PATH);
 
-    @Resource
-    private SystemConfigService systemConfigService;
-
     /**
      * 获取访客首页跳转登录地址。
      *
@@ -38,7 +31,7 @@ public class GuestHomepageService {
      * @return  登录地址
      */
     public String getGuestLoginRedirectUrl(SystemConfigDTO systemConfigDTO) {
-        return StringUtils.concat(systemConfigService.getRealFrontDomain(),
+        return SystemConfigService.frontPageUrl(systemConfigDTO,
                 LoginEntryPathUtils.resolveLoginPath(systemConfigDTO.getSecureLoginEntry()));
     }
 

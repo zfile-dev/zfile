@@ -29,14 +29,23 @@ public interface FileFavoriteMapper extends BaseMapper<FileFavorite> {
                 </when>
                 <otherwise>
                     AND path_hash IN
-                    <foreach collection="paths" item="path" open="(" close=")" separator=",">md5(#{path})</foreach>
+                    <foreach collection="hashes" item="hash" open="(" close=")" separator=",">#{hash}</foreach>
                 </otherwise>
             </choose>
             </script>
             """)
     @Results(@Result(column = "file_path", property = "filePath"))
     List<FileFavorite> findByAbsolutePaths(@Param("userId") Integer userId, @Param("storageId") Integer storageId,
-                                          @Param("paths") List<String> paths);
+                                          @Param("paths") List<String> paths, @Param("hashes") List<String> hashes);
+
+    @Select("""
+            SELECT id, file_path FROM file_favorite
+            WHERE user_id = #{userId} AND storage_id = #{storageId}
+            LIMIT #{limit}
+            """)
+    @Results(@Result(column = "file_path", property = "filePath"))
+    List<FileFavorite> findLimitedByStorage(@Param("userId") Integer userId, @Param("storageId") Integer storageId,
+                                            @Param("limit") int limit);
 
     @Select("""
             select storage_id, count(*) as favorite_count

@@ -26,6 +26,7 @@ public class UpdateRegistrationConfigRequest {
 
     private Boolean clearRegistrationTurnstileSecretKey;
 
+    @Size(max = 2048)
     private String registrationTurnstileToken;
 
     @Min(5)

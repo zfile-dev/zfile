@@ -115,6 +115,7 @@ public class SystemDiagnosticService {
     public DiagnosticPlan plan(SystemDiagnosticRequest request) {
         SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
         String backendAddress = normalizeUrl(systemConfigService.getAxiosFromDomainOrSetting());
+        String officeAddress = normalizeUrl(systemConfigService.getOnlyOfficeBackendAddress());
         String browserOrigin = request == null ? null : normalizeUrl(request.getBrowserOrigin());
         List<StorageSource> storageSources = storageSourceService.findAllOrderByOrderNum();
 
@@ -132,9 +133,9 @@ public class SystemDiagnosticService {
                 () -> checkHttpService("kkFileView 服务", systemConfig.getKkFileViewUrl())));
         probes.add(new DiagnosticPlan.Probe("onlyoffice-topology", CATEGORY_PREVIEW, "OnlyOffice 反向访问",
                 () -> checkPreviewTopology("OnlyOffice",
-                        systemConfig.getOnlyOfficeUrl(), backendAddress, browserOrigin, true,
+                        systemConfig.getOnlyOfficeUrl(), officeAddress, browserOrigin, true,
                         () -> previewReverseAccessProbe.probeOnlyOffice(systemConfig.getOnlyOfficeUrl(),
-                                systemConfig.getOnlyOfficeSecret(), backendAddress))));
+                                systemConfig.getOnlyOfficeSecret(), officeAddress))));
         probes.add(new DiagnosticPlan.Probe("kkfileview-topology", CATEGORY_PREVIEW, "kkFileView 反向访问",
                 () -> checkPreviewTopology("kkFileView",
                         systemConfig.getKkFileViewUrl(), backendAddress, browserOrigin, false,
