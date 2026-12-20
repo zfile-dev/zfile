@@ -1,5 +1,9 @@
 package im.zhaojun.zfile.module.user.model.request;
 
+import com.baomidou.mybatisplus.annotation.EnumValue;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -12,13 +16,16 @@ public record BatchUserPermissionRequest(@NotEmpty List<@Positive @NotNull Integ
                                          @NotNull Operation operation, @NotNull List<@NotBlank String> permissions,
                                          @NotNull Boolean enableAccess) {
 
+    @Getter
+    @AllArgsConstructor
     public enum Operation {
 
-        ADD,
+        ADD("ADD"),
+        REMOVE("REMOVE"),
+        REPLACE("REPLACE");
 
-        REMOVE,
-
-        REPLACE
+        @EnumValue
+        private final String value;
 
     }
 
