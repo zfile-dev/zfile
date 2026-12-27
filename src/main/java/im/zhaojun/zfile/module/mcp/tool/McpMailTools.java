@@ -43,12 +43,12 @@ class McpMailTools implements McpToolContributor {
             .toList();
 
     private static final McpInput SMTP_DRAFT_INPUT = input()
-            .nonBlankString("host", "SMTP 服务器地址")
-            .integer("port", "SMTP 端口", 1, 65535)
-            .string("username", "SMTP 认证用户名")
+            .nonBlankString("host", null)
+            .integer("port", null, 1, 65535)
+            .string("username", null)
             .string("password", "SMTP 认证密码（草稿模式不会借用库中已保存密码）")
-            .nonBlankString("fromAddress", "发件人邮箱地址")
-            .string("fromName", "发件人显示名称")
+            .nonBlankString("fromAddress", null)
+            .string("fromName", null)
             .choice("securityMode", "加密方式，默认 STARTTLS", "NONE", "STARTTLS", "SSL_TLS")
             .integer("connectionTimeoutMs", "连接超时毫秒，默认 5000", 1000, 60000)
             .integer("readTimeoutMs", "读取超时毫秒，默认 10000", 1000, 120000)
@@ -56,14 +56,14 @@ class McpMailTools implements McpToolContributor {
             .requireNonEmpty();
 
     private static final McpInput MAIL_CONFIG_FIELDS = input()
-            .string("host", "SMTP 服务器地址")
-            .integer("port", "SMTP 端口", 1, 65535)
-            .string("username", "SMTP 认证用户名")
-            .string("password", "SMTP 认证密码")
+            .string("host", null)
+            .integer("port", null, 1, 65535)
+            .string("username", null)
+            .string("password", null)
             .bool("clearPassword", "是否清空已保存的 SMTP 密码")
-            .string("fromAddress", "发件人邮箱地址")
-            .string("fromName", "发件人显示名称")
-            .choice("securityMode", "加密方式", "NONE", "STARTTLS", "SSL_TLS")
+            .string("fromAddress", null)
+            .string("fromName", null)
+            .choice("securityMode", null, "NONE", "STARTTLS", "SSL_TLS")
             .integer("connectionTimeoutMs", "连接超时毫秒", 1000, 60000)
             .integer("readTimeoutMs", "读取超时毫秒", 1000, 120000)
             .integer("writeTimeoutMs", "写入超时毫秒", 1000, 120000)
@@ -100,21 +100,21 @@ class McpMailTools implements McpToolContributor {
                         this::updateMailConfig),
                 writeTool("mail_template_update", "更新指定业务类型的邮件模板",
                         ADMIN_WRITE, input()
-                                .choice("templateType", "邮件模板类型", TEMPLATE_TYPES)
+                                .choice("templateType", null, TEMPLATE_TYPES)
                                 .object("fields", "模板主题与正文内容", MAIL_TEMPLATE_FIELDS)
                                 .required("templateType", "fields"),
                         this::updateMailTemplate),
                 writeTool("mail_test_connection", "测试 SMTP 服务器连接。saved 使用已保存配置，draft 使用独立传入的 smtp 配置",
                         ADMIN_WRITE, input()
-                                .choice("mode", "配置来源", "saved", "draft")
+                                .choice("mode", null, "saved", "draft")
                                 .object("smtp", "仅 draft 模式必填的独立 SMTP 配置", SMTP_DRAFT_INPUT)
                                 .required("mode"),
                         this::testConnection),
                 writeTool("mail_test_send", "发送测试邮件。saved 使用已保存配置，draft 使用独立传入的 smtp 配置",
                         ADMIN_WRITE, input()
-                                .choice("mode", "配置来源", "saved", "draft")
+                                .choice("mode", null, "saved", "draft")
                                 .object("smtp", "仅 draft 模式必填的独立 SMTP 配置", SMTP_DRAFT_INPUT)
-                                .nonBlankString("recipient", "测试收件人邮箱")
+                                .nonBlankString("recipient", null)
                                 .string("templateSubject", "可选：自定义测试邮件主题模板")
                                 .string("templateHtmlContent", "可选：自定义测试邮件 HTML 模板")
                                 .string("templateTextContent", "可选：自定义测试邮件纯文本模板")

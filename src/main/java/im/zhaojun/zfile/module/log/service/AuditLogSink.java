@@ -50,4 +50,9 @@ public interface AuditLogSink {
     void recordForce(AuditLogActionEnum action, String resourceType, Object resourceId,
                      String resourceName, String summary, Object detail);
 
+    default void recordForceResult(AuditLogActionEnum action, AuditLogResultEnum result, String resourceType,
+                                   Object resourceId, String resourceName, String summary, Object detail) {
+        record(action, result, resourceType, resourceId, resourceName, summary, detail);
+    }
+
 }

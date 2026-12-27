@@ -124,6 +124,11 @@ public class UserLoginPolicyService {
         events.publishEvent(new Restriction(userId, policy, null));
     }
 
+    public void emailUnbound(int userId) {
+        requireAccess(userId);
+        events.publishEvent(new Restriction(userId, null, LoginType.EMAIL));
+    }
+
     public void restrictProvider(int id) {
         requireAccess(UserConstant.ADMIN_ID);
         events.publishEvent(new Restriction(null, null, LoginPolicy.provider(id)));

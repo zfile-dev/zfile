@@ -11,9 +11,7 @@ import im.zhaojun.zfile.core.annotation.DemoDisable;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.model.request.PaginationRequest;
-import im.zhaojun.zfile.core.model.request.QueryDateRange;
 import im.zhaojun.zfile.core.util.AjaxJson;
-import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.config.model.dto.SystemConfigDTO;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
 import im.zhaojun.zfile.module.link.model.request.BatchDeleteRequest;
@@ -22,6 +20,7 @@ import im.zhaojun.zfile.module.log.model.entity.LoginLog;
 import im.zhaojun.zfile.module.log.model.request.UpdateLoginLogConfigRequest;
 import im.zhaojun.zfile.module.log.model.result.LoginLogConfigResult;
 import im.zhaojun.zfile.module.log.service.LoginLogService;
+import im.zhaojun.zfile.module.log.service.LogQueryFilters;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -92,7 +91,7 @@ public class LoginLogController {
         Page<LoginLog> pages = new Page<LoginLog>(queryLoginLogRequest.getPage(), queryLoginLogRequest.getLimit())
                 .addOrder(OrderItem.desc("create_time"), OrderItem.desc("id"));
 
-        LambdaQueryWrapper<LoginLog> queryWrapper = buildQueryWrapper(queryLoginLogRequest);
+        LambdaQueryWrapper<LoginLog> queryWrapper = LogQueryFilters.login(queryLoginLogRequest);
 
         Page<LoginLog> selectResult = loginLogService.selectPage(pages, queryWrapper);
         return AjaxJson.getPageData(selectResult.getTotal(), selectResult.getRecords());
@@ -149,31 +148,12 @@ public class LoginLogController {
     public AjaxJson<Void> batchDeleteBySearchParams(
             @RequestBody QueryLoginLogRequest queryLoginLogRequest,
             @RequestParam(defaultValue = "false") boolean confirmAll) {
-        LambdaQueryWrapper<LoginLog> query = buildQueryWrapper(queryLoginLogRequest);
+        LambdaQueryWrapper<LoginLog> query = LogQueryFilters.login(queryLoginLogRequest);
         if (query.isEmptyOfNormal() != confirmAll) {
             throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "请核对筛选条件，删除全部日志需要明确确认");
         }
         loginLogService.deleteByQueryWrapper(query);
         return AjaxJson.getSuccess();
-    }
-
-    /**
-     * 构建登录日志查询条件，保证列表查询与按条件删除使用相同筛选语义.
-     *
-     * @param   request
-     *          登录日志查询参数
-     * @return  登录日志查询条件
-     */
-    private LambdaQueryWrapper<LoginLog> buildQueryWrapper(QueryLoginLogRequest request) {
-        LambdaQueryWrapper<LoginLog> queryWrapper = new LambdaQueryWrapper<LoginLog>()
-                .like(StringUtils.isNotEmpty(request.getUsername()), LoginLog::getUsername, request.getUsername())
-                .like(StringUtils.isNotEmpty(request.getPassword()), LoginLog::getPassword, request.getPassword())
-                .like(StringUtils.isNotEmpty(request.getIp()), LoginLog::getIp, request.getIp())
-                .like(StringUtils.isNotEmpty(request.getUserAgent()), LoginLog::getUserAgent, request.getUserAgent())
-                .like(StringUtils.isNotEmpty(request.getReferer()), LoginLog::getReferer, request.getReferer())
-                .like(StringUtils.isNotEmpty(request.getResult()), LoginLog::getResult, request.getResult());
-        QueryDateRange.days(request.getSearchDate()).applyTo(queryWrapper, LoginLog::getCreateTime);
-        return queryWrapper;
     }
 
 }

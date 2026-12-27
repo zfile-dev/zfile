@@ -38,7 +38,8 @@ class McpRequestBinding {
         try {
             return MAPPER.treeToValue(node, type);
         } catch (JacksonException e) {
-            throw new InvalidArguments(formatBindingError(e, rootPath), e);
+            throw new InvalidArguments(formatBindingError(e, rootPath), e,
+                    List.of(prefixPath(rootPath, extractPath(e.getPath()))), false);
         }
     }
 
@@ -46,7 +47,8 @@ class McpRequestBinding {
         try {
             return MAPPER.readerForUpdating(target).readValue(fields);
         } catch (JacksonException e) {
-            throw new InvalidArguments(formatBindingError(e, rootPath), e);
+            throw new InvalidArguments(formatBindingError(e, rootPath), e,
+                    List.of(prefixPath(rootPath, extractPath(e.getPath()))), false);
         }
     }
 
@@ -66,7 +68,8 @@ class McpRequestBinding {
         Set<ConstraintViolation<T>> violations = validator.validate(value);
         if (!violations.isEmpty()) {
             ConstraintViolation<T> first = violations.iterator().next();
-            throw new InvalidArguments(prefixPath(rootPath, first.getPropertyPath().toString()) + " " + first.getMessage());
+            String path = prefixPath(rootPath, first.getPropertyPath().toString());
+            throw InvalidArguments.invalid(path, path + " " + first.getMessage());
         }
         return value;
     }
@@ -76,7 +79,8 @@ class McpRequestBinding {
             Set<ConstraintViolation<T>> violations = validator.validateProperty(value, property);
             if (!violations.isEmpty()) {
                 ConstraintViolation<T> first = violations.iterator().next();
-                throw new InvalidArguments(prefixPath(rootPath, property) + " " + first.getMessage());
+                String path = prefixPath(rootPath, property);
+                throw InvalidArguments.invalid(path, path + " " + first.getMessage());
             }
         }
         return value;

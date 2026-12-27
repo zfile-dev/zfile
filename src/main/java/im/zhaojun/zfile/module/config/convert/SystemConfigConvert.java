@@ -62,6 +62,4 @@ public interface SystemConfigConvert {
 
     SystemConfigDTO toSystemConfigDTO(UpdateMonitorSettingRequest request);
 
-    SystemConfigDTO toSystemConfigDTO(UpdateFavoriteSettingRequest request);
-
 }

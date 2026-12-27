@@ -14,6 +14,7 @@
     <result column="gallery_auto_ratio" jdbcType="INTEGER" property="galleryAutoRatio" />
     <result column="gallery_auto_min_image_count" jdbcType="INTEGER" property="galleryAutoMinImageCount" />
     <result column="remark" jdbcType="VARCHAR" property="remark" />
+    <result column="mount_path" jdbcType="VARCHAR" property="mountPath" />
     <result column="key" jdbcType="VARCHAR" property="key" />
     <result column="search_mode" jdbcType="VARCHAR" property="searchMode" />
     <result column="compatibility_readme" jdbcType="BIT" property="compatibilityReadme" />
@@ -23,12 +24,16 @@
     `id`, `enable`, `name`, `type`, `search_enable`,
     `order_num`, `gallery_mode`,
     `gallery_auto_ratio`, `gallery_auto_min_image_count`,
-    `remark`, `key`, `search_mode`, `compatibility_readme`
+    `remark`, `key`, mount_path, `search_mode`, `compatibility_readme`
   </sql>
+
+    <select id="findEnabledMountPaths" resultType="java.lang.String">
+        select mount_path from storage_source where enable = true and mount_path is not null
+    </select>
 
     <select id="findUserEnableList" resultMap="BaseResultMap">
         select
-            ss.id, ss.name, ss.key, ss.type, ss.search_enable,
+            ss.id, ss.name, ss.key, ss.mount_path, ss.type, ss.search_enable,
             ss.gallery_mode, ss.gallery_auto_ratio, ss.gallery_auto_min_image_count
         from
             storage_source ss

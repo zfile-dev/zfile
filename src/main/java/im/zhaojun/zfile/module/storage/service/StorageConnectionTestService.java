@@ -16,7 +16,6 @@ import im.zhaojun.zfile.module.storage.model.result.FilenameEncodingDetectResult
 import im.zhaojun.zfile.module.storage.model.result.StoragePathItemResult;
 import im.zhaojun.zfile.module.storage.model.result.TestStorageConnectionResult;
 import im.zhaojun.zfile.module.storage.model.result.WebdavCopyCapabilityResult;
-import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
 import im.zhaojun.zfile.module.storage.service.base.FilenameEncodingDetectable;
 import im.zhaojun.zfile.module.storage.service.base.RefreshTokenService;
 import im.zhaojun.zfile.module.storage.service.impl.WebdavServiceImpl;
@@ -59,7 +58,10 @@ public class StorageConnectionTestService {
      */
     public TestStorageConnectionResult testConnection(StorageTypeEnum type, StorageSourceAllParamDTO storageSourceAllParam) {
         checkPrecondition(type, storageSourceAllParam);
+        return runConnectionTest(type, storageSourceAllParam);
+    }
 
+    private TestStorageConnectionResult runConnectionTest(StorageTypeEnum type, StorageSourceAllParamDTO storageSourceAllParam) {
         long start = System.currentTimeMillis();
         try {
             // 参数转换(含必填校验)也纳入 try: 必填缺失等失败统一返回 success=false, 与"测试连接失败"语义一致
@@ -93,8 +95,8 @@ public class StorageConnectionTestService {
     public TestStorageConnectionResult testConnectionForEdit(Integer storageId, StorageTypeEnum type,
                                                              StorageSourceAllParamDTO storageSourceAllParam) {
         checkPrecondition(type, storageSourceAllParam);
-        refreshAndOverrideToken(storageId, storageSourceAllParam);
-        return testConnection(type, storageSourceAllParam);
+        refreshAndOverrideToken(storageId, type, storageSourceAllParam);
+        return runConnectionTest(type, storageSourceAllParam);
     }
 
     /**
@@ -134,24 +136,6 @@ public class StorageConnectionTestService {
             result.setCostMs(System.currentTimeMillis() - start);
             return result;
         }
-    }
-
-    /**
-     * 使用已保存 WebDAV 存储源的当前表单参数探测跨目录文件复制能力.
-     *
-     * @param   storageId
-     *          已保存存储源 ID
-     * @param   type
-     *          存储源类型
-     * @param   storageSourceAllParam
-     *          存储源所有参数
-     * @return  WebDAV 文件复制能力探测结果
-     */
-    public WebdavCopyCapabilityResult probeWebdavCopyCapabilityForEdit(Integer storageId, StorageTypeEnum type,
-            StorageSourceAllParamDTO storageSourceAllParam) {
-        checkPrecondition(type, storageSourceAllParam);
-        refreshAndOverrideToken(storageId, storageSourceAllParam);
-        return probeWebdavCopyCapability(type, storageSourceAllParam);
     }
 
     /**
@@ -203,6 +187,10 @@ public class StorageConnectionTestService {
      */
     public List<StoragePathItemResult> browsePath(StorageTypeEnum type, StorageSourceAllParamDTO storageSourceAllParam, String path) {
         checkPrecondition(type, storageSourceAllParam);
+        return listFolders(type, storageSourceAllParam, path);
+    }
+
+    private List<StoragePathItemResult> listFolders(StorageTypeEnum type, StorageSourceAllParamDTO storageSourceAllParam, String path) {
         // 统一在进入临时建连前校验路径, 防止 .. 穿越(部分驱动的 fileList 不显式校验)
         FileUtils.checkPathSecurity(path);
         if (type == StorageTypeEnum.LOCAL) {
@@ -297,36 +285,20 @@ public class StorageConnectionTestService {
     public List<StoragePathItemResult> browsePathForEdit(Integer storageId, StorageTypeEnum type,
                                                          StorageSourceAllParamDTO storageSourceAllParam, String path) {
         checkPrecondition(type, storageSourceAllParam);
-        refreshAndOverrideToken(storageId, storageSourceAllParam);
-        return browsePath(type, storageSourceAllParam, path);
+        refreshAndOverrideToken(storageId, type, storageSourceAllParam);
+        return listFolders(type, storageSourceAllParam, path);
     }
 
-    /**
-     * 使用已保存存储源刷新令牌并回填表单。非令牌刷新类型跳过；刷新失败记录警告，后续继续使用表单参数。
-     * 调用前须先通过 {@link #checkPrecondition}：演示站和不支持连接探测的类型不会刷新令牌，避免请求服务商并写回存储源配置。
-     *
-     * @param   storageId
-     *          已保存存储源 ID
-     *
-     * @param   allParam
-     *          表单参数, 其 token 三字段将被库中最新值覆盖
-     */
-    private void refreshAndOverrideToken(Integer storageId, StorageSourceAllParamDTO allParam) {
-        try {
-            AbstractBaseFileService<?> service = StorageSourceContext.getByStorageId(storageId);
-            if (!(service instanceof RefreshTokenService refreshTokenService)) {
-                // 非 OAuth(无需刷新)存储源, token 不会过期, 用表单参数浏览即可
-                return;
-            }
-            // 触发刷新(仅过期时真正刷新), 刷新成功会写回数据库并更新缓存
-            refreshTokenService.ensureFreshTokenInfo(storageId, "存储源编辑浏览, storageId: " + storageId);
-            // 读取刷新后的最新 token, 覆盖表单回填的过期快照
-            allParam.applySavedTokens(storageSourceConfigService.selectStorageConfigByStorageId(storageId));
-        } catch (Exception e) {
-            // 存储源未初始化(未启用/初始化失败)等: 退化为用表单参数浏览, 不阻断
-            log.warn("存储源编辑浏览刷新 token 失败, 退化为表单参数浏览, storageId: {}, reason: {}",
-                    storageId, ExceptionMessageUtils.rootCauseSummary(e));
+    private void refreshAndOverrideToken(Integer storageId, StorageTypeEnum type, StorageSourceAllParamDTO allParam) {
+        if (!type.isOAuthToken()) {
+            return;
         }
+        var service = StorageSourceContext.getByStorageId(storageId);
+        if (service.getStorageTypeEnum() != type || !(service instanceof RefreshTokenService tokens)) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "存储源类型已变化，请重新加载配置");
+        }
+        tokens.ensureFreshTokenInfo(storageId, "存储源编辑, storageId: " + storageId);
+        allParam.applySavedTokens(storageSourceConfigService.selectStorageConfigByStorageId(storageId));
     }
 
     /**

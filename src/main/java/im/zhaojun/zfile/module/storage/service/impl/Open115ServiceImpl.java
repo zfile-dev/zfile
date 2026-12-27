@@ -517,6 +517,7 @@ public class Open115ServiceImpl extends AbstractOAuthRestClientService<Open115Pa
         executeWithTranslate(() -> {
             streamingRestClient().get()
                     .uri(RestClientSupport.toUri(originUrl))
+                    .header(HttpHeaders.ACCEPT_ENCODING, "identity")
                     .headers(headers -> {
                         if (enableRange) {
                             String rangeHeader = request.getHeader(HttpHeaders.RANGE);

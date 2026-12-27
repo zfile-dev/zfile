@@ -52,4 +52,6 @@ public class FileContext {
     /** 普通本地目录在过滤后才签发链接，仅当有预览或下载权限时签发。 */
     private boolean fileContentAllowed;
 
+    private boolean stableSort;
+
 }

@@ -29,6 +29,9 @@ public class StorageSourceResult implements Serializable {
     @Schema(title = "存储源别名", example = "存储源别名，用于 URL 中展示, 如 http://ip:port/{存储源别名}")
     private String key;
 
+    @Schema(title = "前台挂载路径，留空使用原存储源入口", example = "/影视/电影")
+    private String mountPath;
+
     @Schema(title = "存储源类型")
     private StorageTypeEnum type;
 

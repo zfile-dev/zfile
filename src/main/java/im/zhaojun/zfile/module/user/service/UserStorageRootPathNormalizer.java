@@ -54,7 +54,7 @@ public class UserStorageRootPathNormalizer {
         if (!UserConstant.NEW_USER_TEMPLATE_ID.equals(userId)) {
             throw new BizException(ErrorCode.BIZ_STORAGE_USER_PERMISSION_PARAM_INVALID);
         }
-        return normalizeTemplate(normalized, username);
+        return validateTemplate(normalized, username);
     }
 
     /**
@@ -62,7 +62,10 @@ public class UserStorageRootPathNormalizer {
      * UserStorageRootPathResolver 在访问时解析，从模板创建的用户在创建时固化为实际路径。
      */
     public String normalizeTemplate(String rootPath, String username) {
-        String template = normalize(rootPath);
+        return validateTemplate(normalize(rootPath), username);
+    }
+
+    private String validateTemplate(String template, String username) {
         Matcher matcher = UserStorageRootPathResolver.VARIABLE_PATTERN.matcher(template);
         StringBuilder resolved = new StringBuilder();
         while (matcher.find()) {

@@ -276,13 +276,4 @@ public class SettingController {
         return AjaxJson.getSuccess();
     }
 
-    @ApiOperationSupport(order = 28)
-    @Operation(summary = "修改文件收藏设置")
-    @PutMapping("/config/favorite-setting")
-    @DemoDisable
-    public AjaxJson<Void> updateFavoriteSetting(@Valid @RequestBody UpdateFavoriteSettingRequest request) {
-        adminConfigApplicationService.updateFavoriteSetting(request);
-        return AjaxJson.getSuccess();
-    }
-
 }

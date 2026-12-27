@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.filter.service;
 
+import im.zhaojun.zfile.module.storage.context.AccessRuleTrace;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.CollectionUtils;
 import im.zhaojun.zfile.core.util.FileUtils;
@@ -225,6 +226,10 @@ public class FilterConfigService {
                 "存储源 " + storageId + " 的过滤规则");
         if (matched < 0) {
             return false;
+        }
+        if (AccessRuleTrace.active()) {
+            var rule = patternList.get(matched);
+            AccessRuleTrace.hit("filter", rule.getId(), rule.getMode().getValue());
         }
         if (log.isDebugEnabled()) {
             log.debug("存储源 {} 过滤文件测试表达式: {}, 测试字符串: {}, 命中规则", storageId,

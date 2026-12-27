@@ -3,6 +3,8 @@ package im.zhaojun.zfile.module.user.service;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.storage.cache.ZFileCacheManager;
+import im.zhaojun.zfile.module.storage.service.StorageSourceCapabilityService;
+import im.zhaojun.zfile.module.storage.service.StorageSourceCapabilityService.ProxyLimits;
 import im.zhaojun.zfile.module.user.mapper.UserStorageSourceMapper;
 import im.zhaojun.zfile.module.user.model.entity.UserStorageSource;
 import im.zhaojun.zfile.module.user.model.request.BatchUserPermissionRequest;
@@ -40,6 +42,9 @@ public class UserStorageSourceCommandService {
     private UserStorageSourceMapper userStorageSourceMapper;
 
     @Resource
+    private StorageSourceCapabilityService storageSourceCapabilityService;
+
+    @Resource
     private ZFileCacheManager zfileCacheManager;
 
     @Resource
@@ -72,6 +77,7 @@ public class UserStorageSourceCommandService {
     @CacheEvict(allEntries = true)
     @Transactional(rollbackFor = Exception.class)
     public void saveByStorageId(Integer storageId, List<UserStorageSource> rows) {
+        var limits = storageSourceCapabilityService.proxyLimits(storageId);
         Set<Integer> affectedUserIds = new HashSet<>();
         List<Map<String, Object>> changes = new ArrayList<>();
         int insertCount = 0;
@@ -80,6 +86,7 @@ public class UserStorageSourceCommandService {
             row.setStorageSourceId(storageId);
             affectedUserIds.add(row.getUserId());
             UserStorageSource existing = userStorageSourceMapper.getByUserIdAndStorageId(row.getUserId(), storageId);
+            applyLimits(limits, existing, row);
             appendPermissionChanges(changes, "user[" + row.getUserId() + "]", existing, row);
             if (existing == null) {
                 row.setId(null);
@@ -154,9 +161,19 @@ public class UserStorageSourceCommandService {
     @CacheEvict(allEntries = true)
     @Transactional(rollbackFor = Exception.class)
     public void syncByUserId(Integer userId, List<UserStorageSource> rows) {
-        List<UserStorageSource> safeRows = rows == null ? Collections.emptyList() : rows;
+        saveUserGrants(userId, rows == null ? Collections.emptyList() : rows, true);
+    }
 
-        List<UserStorageSource> existingList = userStorageSourceMapper.selectByUserId(userId);
+    @CacheEvict(allEntries = true)
+    @Transactional(rollbackFor = Exception.class)
+    public void mergeByUserId(Integer userId, List<UserStorageSource> rows) {
+        saveUserGrants(userId, rows, false);
+    }
+
+    private void saveUserGrants(Integer userId, List<UserStorageSource> rows, boolean replaceAll) {
+        List<UserStorageSource> existingList = replaceAll
+                ? userStorageSourceMapper.selectByUserId(userId)
+                : userStorageSourceMapper.selectUserGrants(userId, rows.stream().map(UserStorageSource::getStorageSourceId).toList());
         Map<Integer, UserStorageSource> existingByStorageId = new HashMap<>();
         for (UserStorageSource existing : existingList) {
             existingByStorageId.putIfAbsent(existing.getStorageSourceId(), existing);
@@ -164,14 +181,15 @@ public class UserStorageSourceCommandService {
 
         List<Map<String, Object>> changes = new ArrayList<>();
 
-        Set<Integer> requestStorageIds = new HashSet<>();
         int insertCount = 0;
         int updateCount = 0;
-        for (UserStorageSource row : safeRows) {
+        for (UserStorageSource row : rows) {
             row.setUserId(userId);
             Integer storageSourceId = row.getStorageSourceId();
-            requestStorageIds.add(storageSourceId);
-            UserStorageSource existing = existingByStorageId.get(storageSourceId);
+            UserStorageSource existing = existingByStorageId.remove(storageSourceId);
+            if (!replaceAll || existing != null) {
+                applyLimits(storageSourceCapabilityService.proxyLimits(storageSourceId), existing, row);
+            }
             appendPermissionChanges(changes, "storage[" + storageSourceId + "]", existing, row);
             if (existing == null) {
                 row.setId(null);
@@ -185,8 +203,8 @@ public class UserStorageSourceCommandService {
         }
 
         int deleteCount = 0;
-        for (UserStorageSource existing : existingList) {
-            if (!requestStorageIds.contains(existing.getStorageSourceId())) {
+        if (replaceAll) {
+            for (UserStorageSource existing : existingByStorageId.values()) {
                 appendPermissionChanges(changes, "storage[" + existing.getStorageSourceId() + "]", existing, null);
                 userStorageSourceMapper.deleteById(existing.getId());
                 deleteCount++;
@@ -202,6 +220,20 @@ public class UserStorageSourceCommandService {
                 "用户存储源权限", "更新用户存储源权限", detail);
         log.info("用户视角同步存储源权限完成, userId: {}, 新增: {} 条, 更新: {} 条, 删除: {} 条",
                 userId, insertCount, updateCount, deleteCount);
+    }
+
+    private void applyLimits(ProxyLimits limits, UserStorageSource existing, UserStorageSource row) {
+        row.setProxyLimitSpeed(resolveLimit(limits.download(), row.getProxyLimitSpeed(),
+                value(existing, UserStorageSource::getProxyLimitSpeed)));
+        row.setProxyUploadLimitSpeed(resolveLimit(limits.upload(), row.getProxyUploadLimitSpeed(),
+                value(existing, UserStorageSource::getProxyUploadLimitSpeed)));
+    }
+
+    private Integer resolveLimit(Boolean configurable, Integer requested, Integer current) {
+        if (configurable == null) {
+            return current;
+        }
+        return configurable ? requested : null;
     }
 
     private void appendPermissionChanges(List<Map<String, Object>> changes, String prefix,

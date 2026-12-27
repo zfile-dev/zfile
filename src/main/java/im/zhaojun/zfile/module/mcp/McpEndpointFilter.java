@@ -89,7 +89,8 @@ public class McpEndpointFilter extends OncePerRequestFilter {
             response.setStatus(413);
             return;
         }
-        var rpc = protocol.handle(body, principal);
+        var rpc = McpProtocolHandler.PREVIOUS_VERSION.equals(version)
+                ? protocol.handle(body, principal, true) : protocol.handle(body, principal);
         if (rpc == null) {
             response.setStatus(202);
             return;

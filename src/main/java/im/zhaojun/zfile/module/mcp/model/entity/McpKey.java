@@ -32,6 +32,17 @@ public class McpKey {
 
     private Date lastUsedTime;
 
+    @JsonIgnore
+    private String grantJson;
+
+    private long expiresAt;
+
+    private boolean enabled;
+
+    private boolean revoked;
+
+    private int revision;
+
     public String masked() {
         return keyPrefix + "****" + keyHint;
     }

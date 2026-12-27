@@ -43,7 +43,7 @@ public class UserRootDirectoryService {
      * @return  创建失败的存储源，没有失败时为空列表
      */
     public List<UserRootDirectoryFailure> initializeTemplateRootDirectories(Integer userId) {
-        Set<Integer> variableStorageIds = userStorageSourceMapper.selectByUserId(UserConstant.NEW_USER_TEMPLATE_ID)
+        Set<Integer> variableStorageIds = userStorageSourceMapper.selectExistingStorageGrants(UserConstant.NEW_USER_TEMPLATE_ID)
                 .stream()
                 .filter(template -> template.getRootPath() != null && template.getRootPath().contains("${"))
                 .map(UserStorageSource::getStorageSourceId)
@@ -53,7 +53,7 @@ public class UserRootDirectoryService {
         }
 
         List<UserRootDirectoryFailure> failures = new ArrayList<>();
-        for (UserStorageSource userStorageSource : userStorageSourceMapper.selectByUserId(userId)) {
+        for (UserStorageSource userStorageSource : userStorageSourceMapper.selectExistingStorageGrants(userId)) {
             Integer storageId = userStorageSource.getStorageSourceId();
             if (!variableStorageIds.contains(storageId)) {
                 continue;

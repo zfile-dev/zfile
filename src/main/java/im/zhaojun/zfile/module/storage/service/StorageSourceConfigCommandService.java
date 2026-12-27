@@ -1,5 +1,8 @@
 package im.zhaojun.zfile.module.storage.service;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.storage.mapper.StorageSourceConfigMapper;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSourceConfig;
 import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
@@ -13,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 存储源参数命令服务，负责写入与缓存失效。
@@ -83,13 +87,23 @@ public class StorageSourceConfigCommandService {
     @CacheEvict(key = "#storageId")
     public void updateBatch(Integer storageId, List<StorageSourceConfig> storageSourceConfigList) {
         storageSourceConfigList.forEach(storageSourceConfig -> {
-            storageSourceConfig.setStorageId(storageId);
-            storageSourceConfigMapper.updateById(storageSourceConfig);
+            var target = Wrappers.<StorageSourceConfig>lambdaUpdate()
+                    .eq(StorageSourceConfig::getStorageId, storageId)
+                    .eq(StorageSourceConfig::getId, storageSourceConfig.getId())
+                    .eq(StorageSourceConfig::getName, storageSourceConfig.getName());
+            int updated = storageSourceConfigMapper.update(target.set(StorageSourceConfig::getValue, storageSourceConfig.getValue()));
+            // 部分数据库把同值更新计为零行，只有目标值未落库时才回滚。
+            if (updated == 0) {
+                StorageSourceConfig stored = storageSourceConfigMapper.selectById(storageSourceConfig.getId());
+                if (stored == null || !Objects.equals(stored.getStorageId(), storageId)
+                        || !Objects.equals(stored.getName(), storageSourceConfig.getName())
+                        || !Objects.equals(stored.getValue(), storageSourceConfig.getValue())) {
+                    throw new BizException(ErrorCode.BIZ_CONFLICT, "存储源配置已变更，请重新读取后再保存");
+                }
+            }
 
             if (log.isDebugEnabled()) {
-                log.debug("更新存储源参数配置, 存储源 ID: {}, 存储源类型: {}, 参数名: {}",
-                        storageSourceConfig.getStorageId(), storageSourceConfig.getType().getDescription(),
-                        storageSourceConfig.getName());
+                log.debug("更新存储源参数配置, 存储源 ID: {}, 参数名: {}", storageId, storageSourceConfig.getName());
             }
         });
     }

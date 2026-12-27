@@ -74,6 +74,7 @@ public class FileListRuleExecutor {
                 .storageId(resolved.getStorageId())
                 .fileListRequest(fileListRequest)
                 .fileItemList(fileItemList)
+                .stableSort(request.getPage() != null)
                 .fileService(resolved.getFileService())
                 .operatorUserId(resolved.getOperatorUserId())
                 .build();

@@ -104,6 +104,15 @@ public class UserManagerController {
         return AjaxJson.getSuccessData(userService.saveOrUpdate(saveUserRequest));
     }
 
+    @PostMapping("/user/{userId}/edit")
+    @DemoDisable
+    @Operation(summary = "编辑用户资料，仅更新列出的存储源授权，省略授权列表保留全部授权")
+    public AjaxJson<User> editUser(@PathVariable Integer userId, @RequestBody SaveUserRequest request) {
+        request.setId(userId);
+        request.setMergeStoragePermissions(true);
+        return saveOrUpdate(request);
+    }
+
     @ApiOperationSupport(order = 3)
     @DeleteMapping("/user/delete/{id}")
     @Operation(summary = "删除用户")

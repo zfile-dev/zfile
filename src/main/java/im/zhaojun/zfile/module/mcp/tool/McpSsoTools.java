@@ -46,7 +46,7 @@ class McpSsoTools implements McpToolContributor {
             .string("tokenUrl", "Token 端点 URL")
             .string("userInfoUrl", "用户信息端点 URL")
             .string("scope", "授权范围（OIDC 须含 openid）")
-            .choice("protocolType", "认证协议类型", "OIDC", "OAUTH2", "WEWORK", "DINGTALK")
+            .choice("protocolType", null, "OIDC", "OAUTH2", "WEWORK", "DINGTALK")
             .string("issuer", "OIDC Issuer")
             .string("discoveryUrl", "OIDC Discovery URL")
             .string("jwksUrl", "OIDC JWK Set 地址")
@@ -54,7 +54,8 @@ class McpSsoTools implements McpToolContributor {
             .string("displayNameField", "外部显示名称字段路径")
             .string("usernameField", "外部用户名字段路径")
             .string("emailField", "外部邮箱字段路径")
-            .choice("unboundPolicy", "未绑定账号处理策略", "BIND_ONLY", "JIT_CREATE", "REJECT")
+            .choice("unboundPolicy", null, "BIND_ONLY", "JIT_CREATE", "REJECT")
+            .nonBlankString("defaultLoginPolicy", "新用户登录策略，inherit 或含 current 的英文逗号分隔列表，可选 password、email、passkey、sso:应用ID")
             .bool("identityConfigConfirmed", "是否已确认外部身份映射配置")
             .bool("enabled", "是否启用该登录方式")
             .requireNonEmpty();
@@ -71,7 +72,9 @@ class McpSsoTools implements McpToolContributor {
     public List<McpToolDefinition> tools() {
         return List.of(
                 readTool("sso_list", "读取全部 SSO 服务商配置（敏感密钥已脱敏）",
-                        ADMIN_READ, input(), arguments -> ssoQueryService.list()),
+                        ADMIN_READ, McpToolFactory.window(input(), List.of("id", "provider", "name", "enabled", "protocolType",
+                                "issuer", "scope", "defaultLoginPolicy", "unboundPolicy", "orderNum")),
+                        args -> McpToolFactory.windowResult(args, ssoQueryService.list())),
                 writeTool("sso_save", "创建或局部更新 SSO 服务商配置；传入 id 时省略的属性保留原值",
                         ADMIN_WRITE, input()
                                 .integer("id", "可选：编辑已有配置时传入 ID，省略表示新建", 1, Integer.MAX_VALUE)

@@ -3,6 +3,8 @@ package im.zhaojun.zfile.module.mcp.tool;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.model.request.QueryDateRange;
+import im.zhaojun.zfile.module.mcp.McpProtocolHandler.InvalidArguments;
 import im.zhaojun.zfile.core.util.json.JsonUtil;
 import im.zhaojun.zfile.module.mcp.McpInput;
 import im.zhaojun.zfile.module.mcp.McpLicenseTier;
@@ -13,6 +15,9 @@ import im.zhaojun.zfile.module.mcp.McpToolResult;
 import im.zhaojun.zfile.module.storage.context.StorageAccessScope;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -95,8 +100,7 @@ final class McpToolFactory {
                                             Supplier<McpInput> inputSupplier, ToolHandler handler) {
         McpToolAnnotations annotations = new McpToolAnnotations(!scope.isWrite(), destructive);
         return new McpToolDefinition("zfile_" + name, description, () -> inputSupplier.get().schema(), scope,
-                requiredTier, annotations, arguments -> {
-            inputSupplier.get().validate(arguments);
+                requiredTier, annotations, args -> inputSupplier.get().validate(args), arguments -> {
             boolean fileScope = scope == McpScope.FILE_READ || scope == McpScope.FILE_WRITE;
             try (StorageAccessScope ignored = fileScope ? StorageAccessScope.open() : null) {
                 Object result = handler.handle(arguments);
@@ -127,9 +131,60 @@ final class McpToolFactory {
         return result;
     }
 
+    static QueryDateRange timeRange(ObjectNode args) {
+        return new QueryDateRange(instant(args, "startTime"), instant(args, "endTime"), false);
+    }
+
+    private static Instant instant(ObjectNode query, String field) {
+        if (!query.has(field)) {
+            return null;
+        }
+        try {
+            return OffsetDateTime.parse(query.get(field).stringValue()).toInstant();
+        } catch (DateTimeException e) {
+            throw new InvalidArguments(field + " 应为带时区的 ISO 8601 时间", e, List.of(field), false);
+        }
+    }
+
+    static McpInput window(McpInput input, List<String> fields) {
+        return input.integer("offset", "默认 0", 0, Integer.MAX_VALUE)
+                .integer("limit", "默认 50", 1, 500).choiceArray("fields", null, fields);
+    }
+
+    static ObjectNode windowResult(ObjectNode args, List<?> items) {
+        int start = Math.min(items.size(), McpInput.optionalInt(args, "offset", 0));
+        int end = start + Math.min(items.size() - start, McpInput.optionalInt(args, "limit", 50));
+        var page = pageResult(items.subList(start, end), items.size(), end < items.size());
+        if (end < items.size()) {
+            page.put("nextOffset", end);
+        }
+        return projectPage(args, page);
+    }
+
+    static ObjectNode projectPage(ObjectNode args, ObjectNode page) {
+        if (args.has("fields")) {
+            var fields = args.get("fields").valueStream().map(node -> node.stringValue()).toList();
+            for (var row : page.path("items")) {
+                ((ObjectNode) row).retain(fields);
+            }
+        }
+        return page;
+    }
+
+    static void project(ObjectNode args, ObjectNode row) {
+        if (args.has("fields")) {
+            var fields = args.get("fields").valueStream().map(node -> node.stringValue()).toList();
+            row.retain(fields);
+        }
+    }
+
     static ObjectNode pageResult(Page<?> page) {
         long loaded = (page.getCurrent() - 1) * page.getSize() + page.getRecords().size();
-        return pageResult(page.getRecords(), page.getTotal(), loaded < page.getTotal());
+        var result = pageResult(page.getRecords(), page.getTotal(), loaded < page.getTotal());
+        if (loaded < page.getTotal()) {
+            result.put("nextPage", page.getCurrent() + 1);
+        }
+        return result;
     }
 
 }

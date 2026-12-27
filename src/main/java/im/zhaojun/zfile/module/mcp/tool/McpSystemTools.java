@@ -53,7 +53,8 @@ class McpSystemTools implements McpToolContributor {
 
     /** MCP 永久禁止写入的系统配置字段，任何配置分组贡献者声明它们均会在启动期失败。 */
     private static final Set<String> FORBIDDEN_CONFIG_FIELDS = Set.of(
-            "authCode", "mcpEnabled", "mcpScopes", "twoFactorEnable", "passwordLoginEnable", "passkeyEnable", "passkeyAutoLogin");
+            "authCode", "mcpEnabled", "mcpScopes", "mcpAccessPolicy", "mcpAuditMode", "mcpAuditRetentionDays",
+            "twoFactorEnable", "passwordLoginEnable", "passkeyEnable", "passkeyAutoLogin");
 
     private final Map<String, Section> sectionIndex;
 
@@ -102,7 +103,7 @@ class McpSystemTools implements McpToolContributor {
                         ADMIN_READ, this::configGetInput, this::getConfig),
                 writeTool("config_patch", "局部更新指定配置分组中显式提交的 fields 字段",
                         ADMIN_WRITE, this::configPatchInput, this::patchConfig),
-                readTool("logs_query", "查询日志。runtime 使用顶层 lines 参数，其余来源使用 query 筛选与分页",
+                readTool("logs_query", "按 source 选择 query 分支。登录和下载文本默认模糊匹配，日期与精确时间互斥。统计用 logs_stats",
                         ADMIN_READ, this::logsQueryInput, this::queryLogs),
                 writeTool("preview_test", "测试 OnlyOffice 或 kkFileView 服务连通性。saved 使用已保存配置，draft 需传 url 与可选 secret",
                         ADMIN_WRITE, previewTestInput(), this::testPreview));
@@ -122,7 +123,8 @@ class McpSystemTools implements McpToolContributor {
         return input()
                 .licensedChoice("section", "要更新的配置分组名称", visibleNames)
                 .anyOfObject("fields", "要局部更新的配置字段对象，按 section 对应各分支的可写字段", fieldBranches)
-                .required("section", "fields");
+                .required("section", "fields")
+                .validateBranch(args -> requireSection(args).writableInput().validate(requireObject(args, "fields"), "fields"));
     }
 
     private McpInput logsQueryInput() {
@@ -134,8 +136,7 @@ class McpSystemTools implements McpToolContributor {
                 .toList();
         return input()
                 .licensedChoice("source", "日志来源", visibleNames)
-                .integer("lines", "仅 runtime 使用：返回末尾行数，默认 200，上限 500", 1, 500)
-                .anyOfObject("query", "非 runtime 来源的分页与筛选条件对象", queryBranches)
+                .anyOfObject("query", "对应来源的分页与筛选条件", queryBranches)
                 .required("source");
     }
 
@@ -145,7 +146,14 @@ class McpSystemTools implements McpToolContributor {
                 .choice("mode", "配置来源：saved 使用已保存配置，draft 使用临时传入地址", "saved", "draft")
                 .nonBlankString("url", "仅 draft 模式必填：预览服务地址")
                 .string("secret", "仅 draft 模式可选：OnlyOffice JWT Secret 或 kkFileView AccessKey")
-                .required("service", "mode");
+                .required("service", "mode")
+                .validateBranch(args -> {
+                    if ("saved".equals(requireString(args, "mode"))) {
+                        rejectUnexpectedFields(args, "service", "mode");
+                    } else {
+                        requireString(args, "url");
+                    }
+                });
     }
 
     private Object overview(ObjectNode arguments) {
@@ -168,19 +176,12 @@ class McpSystemTools implements McpToolContributor {
     }
 
     private Object patchConfig(ObjectNode arguments) {
-        Section section = requireSection(arguments);
-        ObjectNode fields = requireObject(arguments, "fields");
-        section.writableInput().validate(fields, "fields");
-        section.patch().accept(fields);
+        sectionIndex.get(requireString(arguments, "section")).patch().accept(requireObject(arguments, "fields"));
         return ok();
     }
 
     private Object queryLogs(ObjectNode arguments) {
         Source source = requireLogSource(arguments);
-        if ("runtime".equals(source.name())) {
-            rejectUnexpectedFields(arguments, "source", "lines");
-            return source.query().apply(arguments);
-        }
         rejectUnexpectedFields(arguments, "source", "query");
         ObjectNode query = optionalObject(arguments, "query");
         if (query == null) {
@@ -199,7 +200,6 @@ class McpSystemTools implements McpToolContributor {
         String url;
         String secret;
         if ("saved".equals(mode)) {
-            rejectUnexpectedFields(arguments, "service", "mode");
             SystemConfigDTO config = systemConfigService.getSystemConfig();
             url = onlyOffice ? config.getOnlyOfficeUrl() : config.getKkFileViewUrl();
             secret = onlyOffice ? config.getOnlyOfficeSecret() : config.getKkFileViewAccessKey();
@@ -241,7 +241,7 @@ class McpSystemTools implements McpToolContributor {
         Section section = sectionIndex.get(name);
         if (section == null) {
             String allowed = visibleSections().stream().map(Section::name).collect(Collectors.joining(", "));
-            throw new InvalidArguments("参数 section 取值无效，允许值：" + allowed);
+            throw InvalidArguments.invalid("section", "参数 section 取值无效，允许值：" + allowed);
         }
         requireLicense(section.requiredTier());
         return section;
@@ -252,7 +252,7 @@ class McpSystemTools implements McpToolContributor {
         Source source = logSourceIndex.get(name);
         if (source == null) {
             String allowed = visibleLogSources().stream().map(Source::name).collect(Collectors.joining(", "));
-            throw new InvalidArguments("参数 source 取值无效，允许值：" + allowed);
+            throw InvalidArguments.invalid("source", "参数 source 取值无效，允许值：" + allowed);
         }
         requireLicense(source.requiredTier());
         return source;

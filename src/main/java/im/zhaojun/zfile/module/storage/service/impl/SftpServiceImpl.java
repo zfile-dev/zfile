@@ -264,8 +264,12 @@ public class SftpServiceImpl extends AbstractProxyTransferService<SftpParam> imp
         String fileName = FileUtils.getName(fullPath);
 
         // 根据请求头中的 Range 参数, 计算要跳过的字节数与本段长度(均为 long, 避免大文件 int 强转溢出).
-        HttpRange requestRange = RequestUtils.getRequestRange(RequestHolder.getRequest());
+        HttpRange requestRange = downloadRequest(true).range();
         RequestUtils.ByteRangeSegment segment = requestRange == null ? null : RequestUtils.resolveByteRangeSegment(requestRange, fileSize);
+        if (segment != null && segment.length() <= 0) {
+            rangeNotSatisfiable("bytes */" + fileSize);
+            return null;
+        }
 
         return withClient(sftp -> {
             InputStream inputStream = sftp.getClient().get(fullPath, null, segment == null ? 0 : segment.skip());

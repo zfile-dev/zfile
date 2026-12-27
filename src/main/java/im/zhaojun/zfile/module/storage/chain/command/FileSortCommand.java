@@ -9,6 +9,7 @@ import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -41,7 +42,14 @@ public class FileSortCommand {
 
         boolean folderFirst = systemConfigService.getSystemConfig().getFolderFirst() != Boolean.FALSE;
 
-        copyList.sort(new FileComparator(fileListRequest.getOrderBy(), fileListRequest.getOrderDirection(), folderFirst));
+        String direction = fileListRequest.getOrderDirection();
+        Comparator<FileItemResult> order = new FileComparator(fileListRequest.getOrderBy(), direction, folderFirst);
+        if (context.isStableSort()) {
+            // 同值条目不能依赖驱动的枚举顺序，否则翻页时可能重复或漏掉文件。
+            order = order.thenComparing(new FileComparator("name", direction, false))
+                    .thenComparing(FileItemResult::getName).thenComparing(FileItemResult::getType);
+        }
+        copyList.sort(order);
         context.setFileItemList(copyList);
     }
 

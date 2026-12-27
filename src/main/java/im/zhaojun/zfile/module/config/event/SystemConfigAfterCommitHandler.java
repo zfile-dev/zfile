@@ -26,11 +26,15 @@ import java.util.Map;
 @Component
 public class SystemConfigAfterCommitHandler {
 
-    private static final String INTERNAL_INSTALLED_KEY = "installed";
-
-    private static final String INTERNAL_DNS_LAST_CHECK_KEY = "dnsLastCheckDetails";
+    private static final List<String> INTERNAL_CONFIG_KEYS = List.of(
+            "installed",
+            "releaseGuideBaseline",
+            "dnsLastCheckDetails"
+    );
 
     private static final List<String> AUDIT_CONFIG_KEYS = List.of(
+            "mcpAuditMode",
+            "mcpAuditRetentionDays",
             "auditLogEnabled",
             "auditLogRetentionDays",
             "auditLogDisabledTypes",
@@ -96,7 +100,7 @@ public class SystemConfigAfterCommitHandler {
 
     private List<Map<String, Object>> buildConfigAuditChanges(List<SystemConfigChange> systemConfigChanges) {
         return systemConfigChanges.stream()
-                .filter(change -> !isInternalConfigKey(change.originalSystemConfig().getName()))
+                .filter(change -> !INTERNAL_CONFIG_KEYS.contains(change.originalSystemConfig().getName()))
                 .map(change -> AuditValueFormatter.buildChange(change.originalSystemConfig().getName(),
                         change.originalSystemConfig().getValue(), change.newSystemConfig().getValue()))
                 .toList();
@@ -109,10 +113,6 @@ public class SystemConfigAfterCommitHandler {
                 .toList());
         detail.put("changes", changes);
         return detail;
-    }
-
-    private boolean isInternalConfigKey(String key) {
-        return INTERNAL_INSTALLED_KEY.equals(key) || INTERNAL_DNS_LAST_CHECK_KEY.equals(key);
     }
 
     private boolean containsAuditConfigChange(List<Map<String, Object>> auditChanges) {

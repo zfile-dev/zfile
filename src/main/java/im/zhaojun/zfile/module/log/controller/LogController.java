@@ -4,9 +4,6 @@ import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckRole;
 import im.zhaojun.zfile.core.util.DateUtils;
 import cn.hutool.core.util.ZipUtil;
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.LoggerContext;
 import com.github.xiaoymin.knife4j.annotations.ApiSort;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
 import im.zhaojun.zfile.core.exception.ErrorCode;
@@ -19,10 +16,10 @@ import im.zhaojun.zfile.module.log.model.enums.AuditLogActionEnum;
 import im.zhaojun.zfile.module.log.service.AuditLogService;
 import im.zhaojun.zfile.module.log.service.LogFileService;
 import im.zhaojun.zfile.module.log.service.LogTailReader;
+import im.zhaojun.zfile.module.log.service.LogLevelService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
@@ -56,7 +53,11 @@ public class LogController {
 
     private final AuditLogService auditLogService;
 
-    public LogController(LogFileService logFileService, LogTailReader logTailReader, AuditLogService auditLogService) {
+    private final LogLevelService levels;
+
+    public LogController(LogFileService logFileService, LogTailReader logTailReader,
+                         AuditLogService auditLogService, LogLevelService levels) {
+        this.levels = levels;
         this.logFileService = logFileService;
         this.logTailReader = logTailReader;
         this.auditLogService = auditLogService;
@@ -100,41 +101,17 @@ public class LogController {
     @GetMapping("/log/levels")
     @Operation(summary = "获取所有日志级别配置")
     public AjaxJson<Map<String, Object>> getLogLevels() {
-        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
-        List<Map<String, String>> loggers = new ArrayList<>();
-        for (Logger logger : context.getLoggerList()) {
-            if (logger.getLevel() != null) {
-                Map<String, String> item = new LinkedHashMap<>();
-                item.put("name", logger.getName());
-                item.put("level", logger.getLevel().toString());
-                loggers.add(item);
-            }
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("levels", Arrays.asList("TRACE", "DEBUG", "INFO", "WARN", "ERROR", "OFF"));
-        result.put("loggers", loggers);
-        return AjaxJson.getSuccessData(result);
+        return AjaxJson.getSuccessData(levels.list());
+    }
+
+    public record LogLevelRequest(String level, Integer durationMinutes) {
     }
 
     @PostMapping("/log/level/{loggerName}")
     @Operation(summary = "设置指定 Logger 的日志级别")
     @DemoDisable
-    public AjaxJson<Void> setLogLevel(@PathVariable String loggerName, @RequestBody Map<String, String> body) {
-        String levelStr = body.get("level");
-        Level level = null;
-        if (levelStr != null && !levelStr.isBlank()) {
-            // logback 的 Level.valueOf 对未知名称静默返回 DEBUG，这里传 null 作为默认值以识别非法级别。
-            level = Level.toLevel(levelStr, null);
-            if (level == null) {
-                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "不支持的日志级别: " + levelStr);
-            }
-        }
-        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
-        Logger logger = context.getLogger(loggerName);
-        logger.setLevel(level);
-        log.info("日志级别已更新: {} -> {}", loggerName, level);
-        auditLogService.success(AuditLogActionEnum.LOG_LEVEL_UPDATE, "LOGGER", loggerName,
-                loggerName, "日志级别已更新为 " + level);
+    public AjaxJson<Void> setLogLevel(@PathVariable String loggerName, @RequestBody LogLevelRequest body) {
+        levels.update(loggerName, body.level(), body.durationMinutes());
         return AjaxJson.getSuccess();
     }
 

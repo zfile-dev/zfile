@@ -6,6 +6,8 @@ import im.zhaojun.zfile.module.user.model.constant.UserConstant;
 import im.zhaojun.zfile.module.user.model.response.UserDetailResponse;
 import im.zhaojun.zfile.module.user.model.result.CheckLoginResult;
 
+import java.util.List;
+
 /**
  * 由外部目录管理的账号的限制：账号资料和登录凭证以外部目录为准，本地不能修改。
  *
@@ -52,6 +54,10 @@ public interface ExternalAccountPolicy {
      *          用户详情
      */
     void fillUserDetail(UserDetailResponse response);
+
+    default void fillUserDetails(List<UserDetailResponse> responses) {
+        responses.forEach(this::fillUserDetail);
+    }
 
     /**
      * 向登录状态写入当前用户的外部目录管理状态。

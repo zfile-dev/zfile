@@ -15,6 +15,7 @@ import im.zhaojun.zfile.module.storage.model.enums.StorageTypeEnum;
 import im.zhaojun.zfile.module.storage.model.param.FtpParam;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.BeanUtils;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
@@ -70,6 +71,12 @@ public class StorageSourceConfigService {
                 .stream()
                 .filter(storageSourceConfig -> StringUtils.equals(name, storageSourceConfig.getName()))
                 .findFirst()
+                .map(config -> {
+                    // 刷新流程会修改参数值，写入成功前不能改变共享缓存。
+                    StorageSourceConfig copy = new StorageSourceConfig();
+                    BeanUtils.copyProperties(config, copy);
+                    return copy;
+                })
                 .orElse(null);
     }
 

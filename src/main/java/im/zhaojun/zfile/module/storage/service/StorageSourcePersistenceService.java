@@ -1,7 +1,10 @@
 package im.zhaojun.zfile.module.storage.service;
 
 import cn.hutool.core.convert.Convert;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.storage.cache.ZFileCacheManager;
+import im.zhaojun.zfile.core.util.DuplicateKeyUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.storage.mapper.StorageSourceMapper;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
@@ -11,6 +14,7 @@ import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Caching;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 /**
@@ -74,6 +78,18 @@ public class StorageSourcePersistenceService {
             @CacheEvict(key = "#result.key", condition = "#result != null")
     })
     public StorageSource saveOrUpdate(StorageSource storageSource) {
+        try {
+            return persist(storageSource);
+        } catch (DataAccessException e) {
+            String message = e.getMostSpecificCause().getMessage();
+            if (DuplicateKeyUtils.isDuplicateKey(e) && message != null && message.contains("mount_path")) {
+                throw new BizException(ErrorCode.BIZ_STORAGE_MOUNT_EXISTS, e);
+            }
+            throw e;
+        }
+    }
+
+    private StorageSource persist(StorageSource storageSource) {
         if (storageSource.getId() == null) {
             initDefaultOrderNum(storageSource);
             storageSourceMapper.insert(storageSource);

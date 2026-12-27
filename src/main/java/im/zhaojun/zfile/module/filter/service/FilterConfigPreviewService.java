@@ -78,7 +78,7 @@ public class FilterConfigPreviewService {
         result.setExempt(exempt);
         if (!StringUtils.equals(browseResult.getVisiblePath(), StringUtils.SLASH)) {
             result.setCurrent(evaluate(rules, FileUtils.getName(browseResult.getVisiblePath()),
-                    FileTypeEnum.FOLDER, browseResult.getVisiblePath(), at, exempt));
+                    FileTypeEnum.FOLDER, browseResult.getVisiblePath(), null, at, exempt));
         }
         result.setItems(browseResult.getItems().stream()
                 .map(item -> toPreviewItem(rules, item, at, exempt))
@@ -88,11 +88,11 @@ public class FilterConfigPreviewService {
 
     private FilterConfigPreviewItemDTO toPreviewItem(List<FilterConfig> rules, StorageContentBrowseItemResult item,
                                                      Date at, boolean exempt) {
-        return evaluate(rules, item.getName(), item.getType(), item.getVisibleFullPath(), at, exempt);
+        return evaluate(rules, item.getName(), item.getType(), item.getVisibleFullPath(), item.getStorageFullPath(), at, exempt);
     }
 
     private FilterConfigPreviewItemDTO evaluate(List<FilterConfig> rules, String name, FileTypeEnum type,
-                                                String path, Date at, boolean exempt) {
+                                                String path, String storagePath, Date at, boolean exempt) {
         FilterConfigPreviewItemDTO result = new FilterConfigPreviewItemDTO();
         result.setName(name);
         result.setType(type);
@@ -110,14 +110,16 @@ public class FilterConfigPreviewService {
             return result;
         }
 
-        List<Integer> parentDownload = StorageRuleMatcher.matchedIndexes(rules, FileUtils.getParentPath(path), at, RULE_NAME)
+        // 隐藏按用户可见路径判断，下载与重定向按存储源内路径判断。
+        List<Integer> download = StorageRuleMatcher.matchedIndexes(rules, storagePath, at, RULE_NAME);
+        List<Integer> parentDownload = StorageRuleMatcher.matchedIndexes(rules, FileUtils.getParentPath(storagePath), at, RULE_NAME)
                 .stream()
                 .filter(index -> rules.get(index).getMode() == FilterConfigHiddenModeEnum.DISABLE_DOWNLOAD)
                 .toList();
         result.setParentDownloadRuleIndexes(parentDownload);
         result.setDownloadDenied(!parentDownload.isEmpty()
-                || hasMode(rules, matched, FilterConfigHiddenModeEnum.DISABLE_DOWNLOAD)
-                || hasMode(rules, matched, FilterConfigHiddenModeEnum.INACCESSIBLE));
+                || hasMode(rules, download, FilterConfigHiddenModeEnum.DISABLE_DOWNLOAD)
+                || hasMode(rules, download, FilterConfigHiddenModeEnum.INACCESSIBLE));
         return result;
     }
 

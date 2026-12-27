@@ -1,8 +1,6 @@
 package im.zhaojun.zfile.module.storage.service.impl;
 
 import im.zhaojun.zfile.module.storage.service.query.model.BrowseDirectory;
-import cn.hutool.core.convert.Convert;
-import cn.hutool.core.exceptions.ExceptionUtil;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 import im.zhaojun.zfile.core.util.json.JsonUtil;
@@ -12,8 +10,6 @@ import im.zhaojun.zfile.core.exception.core.SystemException;
 import im.zhaojun.zfile.core.net.rest.support.RestClientSupport;
 import im.zhaojun.zfile.core.util.FileUtils;
 import im.zhaojun.zfile.core.util.LogSanitizer;
-import im.zhaojun.zfile.core.util.RequestHolder;
-import im.zhaojun.zfile.core.util.RequestUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.storage.context.StorageContextFlag;
 import im.zhaojun.zfile.module.storage.driver.StoragePath;
@@ -26,15 +22,12 @@ import im.zhaojun.zfile.module.storage.model.param.GoogleDriveParam;
 import im.zhaojun.zfile.module.storage.model.result.FileItemResult;
 import im.zhaojun.zfile.module.storage.service.StorageSourceConfigService;
 import im.zhaojun.zfile.module.storage.service.base.AbstractOAuthRestClientService;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.core.io.Resource;
 import org.springframework.http.*;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
-import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.util.MimeTypeUtils;
 import org.springframework.web.client.RestClient;
@@ -90,37 +83,6 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
             request.getHeaders().setBearerAuth(checkExpiredAndGetAccessToken());
             return execution.execute(request, body);
         };
-    }
-
-    private void processDownloadResponse(String pathAndName, ClientHttpResponse clientResponse, boolean rangeEnabled) {
-        try {
-            HttpStatusCode statusCode = clientResponse.getStatusCode();
-            if (statusCode.isError()) {
-                throw downloadFailure(clientResponse);
-            }
-
-            String contentLengthHeader = clientResponse.getHeaders().getFirst(HttpHeaders.CONTENT_LENGTH);
-            Long contentLength = StringUtils.isEmpty(contentLengthHeader) ? null : Convert.toLong(contentLengthHeader, null);
-            String contentRange = clientResponse.getHeaders().getFirst(HttpHeaders.CONTENT_RANGE);
-
-            HttpServletResponse response = RequestHolder.getResponse();
-            response.setStatus(statusCode.value());
-            String contentEncoding = clientResponse.getHeaders().getFirst(HttpHeaders.CONTENT_ENCODING);
-            if (StringUtils.isNotEmpty(contentEncoding)) {
-                response.setHeader(HttpHeaders.CONTENT_ENCODING, contentEncoding);
-            }
-
-            boolean partialContentFromInputStream = statusCode.value() == HttpStatus.PARTIAL_CONTENT.value();
-            try (InputStream inputStream = clientResponse.getBody()) {
-                String fileName = FileUtils.getName(pathAndName);
-                Long totalSize = rangeEnabled
-                        ? RequestUtils.resolveTotalSizeFromContentRange(contentRange, contentLength)
-                        : null;
-                RequestHolder.writeFile(inputStream, fileName, totalSize, getEffectiveProxyLimitSpeed(), partialContentFromInputStream, param.isProxyLinkForceDownload());
-            }
-        } catch (IOException e) {
-            throw ExceptionUtil.wrapRuntime(e);
-        }
     }
 
     private GoogleDriveStorageBrowser browser() {
@@ -308,14 +270,8 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
     @Override
     public ResponseEntity<Resource> downloadToStream(String pathAndName) {
         String fileId = requireId(new StoragePath(pathAndName));
-        JsonNode fileMetadata = executeWithTranslate(() -> browser().getGoogleDriveFileMetadata(fileId));
-        String mimeType = fileMetadata == null ? null : fileMetadata.path("mimeType").asText(null);
-        GoogleDriveExportFormat exportFormat = GoogleDriveExportFormat.forMimeType(mimeType);
-        if (mimeType != null && mimeType.startsWith(GOOGLE_WORKSPACE_MIME_TYPE_PREFIX) && exportFormat == null) {
-            throw new BizException(ErrorCode.BIZ_STORAGE_NOT_SUPPORT_OPERATION, "当前 Google Workspace 文件类型暂不支持导出: " + mimeType);
-        }
+        GoogleDriveExportFormat exportFormat = resolveExportFormat(fileId);
 
-        HttpServletRequest request = RequestHolder.getRequest();
         boolean rangeEnabled = exportFormat == null && isEffectiveEnableRange(param.isEnableRange(), true);
         URI downloadUri = buildDownloadUri(fileId, exportFormat);
         String responseFileName = exportFormat == null
@@ -323,20 +279,8 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
                 : exportFormat.filename(pathAndName);
 
         executeWithTranslate(() -> {
-            streamingRestClient().get()
-                    .uri(downloadUri)
-                    .headers(headers -> {
-                        if (rangeEnabled) {
-                            String rangeHeader = request.getHeader(HttpHeaders.RANGE);
-                            if (StringUtils.isNotEmpty(rangeHeader)) {
-                                headers.set(HttpHeaders.RANGE, rangeHeader);
-                            }
-                        }
-                    })
-                    .exchange((clientRequest, clientResponse) -> {
-                        processDownloadResponse(responseFileName, clientResponse, rangeEnabled);
-                        return null;
-                    });
+            downloadHttpFile(streamingRestClient().get().uri(downloadUri), FileUtils.getName(responseFileName),
+                    downloadRequest(rangeEnabled), null);
             return null;
         });
         return null;
@@ -348,12 +292,7 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
     @Override
     public void consumeDownloadStream(String pathAndName, DownloadStreamConsumer consumer) {
         String fileId = requireId(new StoragePath(pathAndName));
-        JsonNode fileMetadata = executeWithTranslate(() -> browser().getGoogleDriveFileMetadata(fileId));
-        String mimeType = fileMetadata == null ? null : fileMetadata.path("mimeType").asText(null);
-        GoogleDriveExportFormat exportFormat = GoogleDriveExportFormat.forMimeType(mimeType);
-        if (mimeType != null && mimeType.startsWith(GOOGLE_WORKSPACE_MIME_TYPE_PREFIX) && exportFormat == null) {
-            throw new BizException(ErrorCode.BIZ_STORAGE_NOT_SUPPORT_OPERATION, "当前 Google Workspace 文件类型暂不支持导出: " + mimeType);
-        }
+        GoogleDriveExportFormat exportFormat = resolveExportFormat(fileId);
         URI downloadUri = buildDownloadUri(fileId, exportFormat);
         executeWithTranslate(() -> {
             streamingRestClient().get()
@@ -369,11 +308,15 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
     /**
      * {@inheritDoc}
      *
-     * <p>按原文件内容读取；Google Workspace 文档只能整体导出，对其区间读取会以上游错误失败。</p>
+     * <p>Google Workspace 在线文档只支持整体导出，返回空读取器由调用方走导出流。</p>
      */
     @Override
     public RangeReader openRangeReader(String pathAndName) {
-        URI downloadUri = buildDownloadUri(requireId(new StoragePath(pathAndName)), null);
+        String fileId = requireId(new StoragePath(pathAndName));
+        if (resolveExportFormat(fileId) != null) {
+            return null;
+        }
+        URI downloadUri = buildDownloadUri(fileId, null);
         return new RangeReader() {
 
             @Override
@@ -386,6 +329,16 @@ public class GoogleDriveServiceImpl extends AbstractOAuthRestClientService<Googl
             }
 
         };
+    }
+
+    private GoogleDriveExportFormat resolveExportFormat(String fileId) {
+        JsonNode fileMetadata = executeWithTranslate(() -> browser().getGoogleDriveFileMetadata(fileId));
+        String mimeType = fileMetadata == null ? null : fileMetadata.path("mimeType").asText(null);
+        GoogleDriveExportFormat exportFormat = GoogleDriveExportFormat.forMimeType(mimeType);
+        if (mimeType != null && mimeType.startsWith(GOOGLE_WORKSPACE_MIME_TYPE_PREFIX) && exportFormat == null) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_NOT_SUPPORT_OPERATION, "当前 Google Workspace 文件类型暂不支持导出: " + mimeType);
+        }
+        return exportFormat;
     }
 
     private URI buildDownloadUri(String fileId, GoogleDriveExportFormat exportFormat) {

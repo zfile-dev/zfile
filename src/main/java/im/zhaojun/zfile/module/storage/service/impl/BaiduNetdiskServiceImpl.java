@@ -465,6 +465,7 @@ public class BaiduNetdiskServiceImpl extends AbstractOAuthRestClientService<Baid
                     // 鉴权拦截器在 query 追加 access_token 并设置 User-Agent: pan.baidu.com，dlink 下载缺少任一项都会被拒绝
                     // dlink 为百度返回的完整 URL, 转 URI 传入避免 RestClient 二次编码(同 fsids 双编码问题)
                     .uri(URI.create(dlink))
+                    .header(HttpHeaders.ACCEPT_ENCODING, "identity")
                     .headers(headers -> {
                         if (enableRange) {
                             String rangeHeader = request.getHeader(HttpHeaders.RANGE);

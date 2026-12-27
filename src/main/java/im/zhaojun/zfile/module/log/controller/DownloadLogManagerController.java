@@ -2,7 +2,6 @@ package im.zhaojun.zfile.module.log.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckRole;
-import cn.hutool.core.collection.CollUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.OrderItem;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -12,9 +11,7 @@ import im.zhaojun.zfile.core.annotation.DemoDisable;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.model.request.PaginationRequest;
-import im.zhaojun.zfile.core.model.request.QueryDateRange;
 import im.zhaojun.zfile.core.util.AjaxJson;
-import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.link.model.request.BatchDeleteRequest;
 import im.zhaojun.zfile.module.link.model.request.QueryDownloadLogRequest;
 import im.zhaojun.zfile.module.log.convert.DownloadLogConvert;
@@ -22,6 +19,7 @@ import im.zhaojun.zfile.module.log.model.dto.DownloadStorageOptionDTO;
 import im.zhaojun.zfile.module.log.model.entity.DownloadLog;
 import im.zhaojun.zfile.module.log.model.result.DownloadLogResult;
 import im.zhaojun.zfile.module.log.service.DownloadLogService;
+import im.zhaojun.zfile.module.log.service.LogQueryFilters;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
 import im.zhaojun.zfile.module.storage.service.StorageSourceService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -73,7 +71,7 @@ public class DownloadLogManagerController {
                 queryDownloadLogRequest.getPage(), queryDownloadLogRequest.getLimit())
                 .addOrder(OrderItem.desc("create_time"), OrderItem.desc("id"));
 
-        LambdaQueryWrapper<DownloadLog> queryWrapper = buildQueryWrapper(queryDownloadLogRequest);
+        LambdaQueryWrapper<DownloadLog> queryWrapper = LogQueryFilters.download(queryDownloadLogRequest);
 
         Page<DownloadLog> selectResult = downloadLogService.selectPage(pages, queryWrapper);
 
@@ -122,35 +120,13 @@ public class DownloadLogManagerController {
     public AjaxJson<Void> batchDeleteBySearchParams(
             @RequestBody QueryDownloadLogRequest queryDownloadLogRequest,
             @RequestParam(defaultValue = "false") boolean confirmAll) {
-        LambdaQueryWrapper<DownloadLog> query = buildQueryWrapper(queryDownloadLogRequest);
+        LambdaQueryWrapper<DownloadLog> query = LogQueryFilters.download(queryDownloadLogRequest);
         if (query.isEmptyOfNormal() != confirmAll) {
             throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "请核对筛选条件，删除全部日志需要明确确认");
         }
         downloadLogService.deleteByQueryWrapper(query);
         return AjaxJson.getSuccess();
     }
-
-    /**
-     * 构造列表查询与按条件删除共用的查询条件，保证删除范围与列表展示结果一致。
-     *
-     * @param   request
-     *          下载日志查询请求
-     *
-     * @return  查询条件
-     */
-    private LambdaQueryWrapper<DownloadLog> buildQueryWrapper(QueryDownloadLogRequest request) {
-        LambdaQueryWrapper<DownloadLog> queryWrapper = new LambdaQueryWrapper<DownloadLog>()
-                .eq(StringUtils.isNotEmpty(request.getStorageKey()), DownloadLog::getStorageKey, request.getStorageKey())
-                .like(StringUtils.isNotEmpty(request.getPath()), DownloadLog::getPath, request.getPath())
-                .in(CollUtil.isNotEmpty(request.getDownloadType()), DownloadLog::getDownloadType, request.getDownloadType())
-                .like(StringUtils.isNotEmpty(request.getShortKey()), DownloadLog::getShortKey, request.getShortKey())
-                .like(StringUtils.isNotEmpty(request.getIp()), DownloadLog::getIp, request.getIp())
-                .like(StringUtils.isNotEmpty(request.getReferer()), DownloadLog::getReferer, request.getReferer())
-                .like(StringUtils.isNotEmpty(request.getUserAgent()), DownloadLog::getUserAgent, request.getUserAgent());
-        QueryDateRange.days(request.getSearchDate()).applyTo(queryWrapper, DownloadLog::getCreateTime);
-        return queryWrapper;
-    }
-
 
     @ApiOperationSupport(order = 20)
     @GetMapping("/storage-options")

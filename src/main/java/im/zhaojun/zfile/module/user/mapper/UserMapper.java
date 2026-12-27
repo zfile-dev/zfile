@@ -5,8 +5,16 @@ import im.zhaojun.zfile.module.user.model.entity.User;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 @Mapper
 public interface UserMapper extends BaseMapper<User> {
+
+    record LoginSummary(Integer userId, int passkeyCount, boolean twoFaEnabled) {
+
+    }
+
+    List<LoginSummary> listLoginSummaries(@Param("userIds") List<Integer> userIds);
 
     Integer findIdByUsername(@Param("username") String username);
 

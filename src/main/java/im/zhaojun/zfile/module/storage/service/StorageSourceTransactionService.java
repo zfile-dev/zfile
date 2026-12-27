@@ -1,5 +1,7 @@
 package im.zhaojun.zfile.module.storage.service;
 
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.module.storage.cache.ZFileCacheManager;
 import im.zhaojun.zfile.module.storage.event.StorageSourceCopyEvent;
 import im.zhaojun.zfile.module.storage.event.StorageSourceDeleteEvent;
@@ -22,8 +24,9 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -70,19 +73,25 @@ public class StorageSourceTransactionService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(allEntries = true)
     public void updateStorageSort(List<UpdateStorageSortRequest> updateStorageSortRequestList) {
-        boolean sortChanged = false;
+        Map<Integer, Integer> currentOrder = new HashMap<>();
+        for (StorageSource storage : storageSourceMapper.findAllOrderByOrderNum()) {
+            currentOrder.put(storage.getId(), storage.getOrderNum());
+        }
         List<Map<String, Object>> changes = new ArrayList<>();
         for (int i = 0; i < updateStorageSortRequestList.size(); i++) {
             UpdateStorageSortRequest item = updateStorageSortRequestList.get(i);
-            if (!Objects.equals(i, item.getOrderNum())) {
+            if (item == null || item.getId() == null || !currentOrder.containsKey(item.getId())) {
+                throw new BizException(ErrorCode.BIZ_CONFLICT, "存储源不存在或重复，请刷新列表后重新排序");
+            }
+            Integer oldOrder = currentOrder.remove(item.getId());
+            if (!Objects.equals(i, oldOrder)) {
                 log.info("变更存储源 {} 顺序号为 {}", item.getId(), i);
                 storageSourceMapper.updateSetOrderNumById(i, item.getId());
                 changes.add(AuditValueFormatter.buildChange(
-                        "storage[" + item.getId() + "].orderNum", item.getOrderNum(), i));
-                sortChanged = true;
+                        "storage[" + item.getId() + "].orderNum", oldOrder, i));
             }
         }
-        if (sortChanged) {
+        if (!changes.isEmpty()) {
             zfileCacheManager.clearUserEnableStorageSourceCache();
             auditLogService.success(AuditLogActionEnum.STORAGE_SORT, "STORAGE", null,
                     "存储源排序", "调整存储源排序", AuditValueFormatter.buildChangeDetail(changes));
@@ -150,6 +159,8 @@ public class StorageSourceTransactionService {
         StorageSource newStorageSource = new StorageSource();
         BeanUtils.copyProperties(sourceStorageSource, newStorageSource);
         newStorageSource.setId(null);
+        newStorageSource.setMountPath(null);
+        newStorageSource.setOrderNum(null);
         newStorageSource.setKey(copyStorageSourceRequest.getToKey());
         newStorageSource.setName(copyStorageSourceRequest.getToName());
         StorageSource dbSaveResult = storageSourcePersistenceService.saveOrUpdate(newStorageSource);

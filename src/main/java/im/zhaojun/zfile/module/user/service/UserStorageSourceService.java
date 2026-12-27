@@ -5,6 +5,7 @@ import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.CollectionUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
+import im.zhaojun.zfile.module.permission.service.PermissionCatalogService;
 import im.zhaojun.zfile.module.storage.event.StorageSourceCopyEvent;
 import im.zhaojun.zfile.module.storage.event.StorageSourceDeleteEvent;
 import im.zhaojun.zfile.module.storage.mapper.StorageSourceMapper;
@@ -34,7 +35,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -48,9 +48,6 @@ import java.util.stream.Collectors;
 public class UserStorageSourceService {
 
     public static final String USER_STORAGE_SOURCE_CACHE_KEY = "userStorageSource";
-
-    private static final Set<String> ACTIVE_PERMISSIONS = Arrays.stream(FileOperatorTypeEnum.values())
-            .filter(permission -> !permission.isDeprecated()).map(FileOperatorTypeEnum::getValue).collect(Collectors.toSet());
 
     @Resource
     private UserMapper userMapper;
@@ -308,8 +305,7 @@ public class UserStorageSourceService {
             throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
         }
 
-        boolean downloadConfigurable = storageSourceCapabilityService.isProxyDownloadLimitConfigurable(storageId);
-        boolean uploadConfigurable = storageSourceCapabilityService.isProxyUploadLimitConfigurable(storageId);
+        var limits = storageSourceCapabilityService.proxyLimits(storageId);
 
         StorageSourceAllParamDTO storageParam = storageSourceQueryService.findDTOById(storageId).getStorageSourceAllParam();
 
@@ -346,8 +342,8 @@ public class UserStorageSourceService {
                 .storageSourceId(storageId)
                 .storageSourceName(storageSource.getName())
                 .searchEnable(Boolean.TRUE.equals(storageSource.getSearchEnable()))
-                .proxyDownloadLimitConfigurable(downloadConfigurable)
-                .proxyUploadLimitConfigurable(uploadConfigurable)
+                .proxyDownloadLimitConfigurable(limits.download())
+                .proxyUploadLimitConfigurable(limits.upload())
                 .storageProxyLimitSpeed(storageParam.getProxyLimitSpeed())
                 .storageProxyUploadLimitSpeed(storageParam.getProxyUploadLimitSpeed())
                 .userPermissionList(itemList)
@@ -357,7 +353,7 @@ public class UserStorageSourceService {
 
     @Transactional(rollbackFor = Exception.class)
     public void batchChangePermissions(BatchUserPermissionRequest request) {
-        if (!ACTIVE_PERMISSIONS.containsAll(request.permissions())
+        if (!PermissionCatalogService.ACTIVE_PERMISSIONS.containsAll(request.permissions())
                 || (request.operation() != Operation.REPLACE && request.permissions().isEmpty())
                 || (request.operation() == Operation.REMOVE && request.enableAccess())) {
             throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "请选择有效的操作权限");
@@ -375,6 +371,39 @@ public class UserStorageSourceService {
     }
 
     /**
+     * 批量建立或替换普通用户的完整授权。提交的根目录及限速不能因目标已删除或不支持而被静默丢弃。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void saveOrdinaryUserPermissions(SaveStorageUserPermissionRequest request) {
+        var items = request.getUserPermissionList();
+        if (CollectionUtils.isEmpty(items)) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_USER_PERMISSION_PARAM_INVALID, "请至少指定一名用户");
+        }
+        int storageId = request.getStorageSourceId();
+        if (storageSourceMapper.selectById(storageId) == null) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
+        }
+        var limits = storageSourceCapabilityService.proxyLimits(storageId);
+        for (var item : items) {
+            if (item.getUserId() <= UserConstant.ANONYMOUS_ID || !PermissionCatalogService.ACTIVE_PERMISSIONS.containsAll(item.getPermissions())) {
+                throw new BizException(ErrorCode.BIZ_STORAGE_USER_PERMISSION_PARAM_INVALID, "请选择普通用户和有效的操作权限");
+            }
+            limits.requireSupported(item.getProxyLimitSpeed() != null, item.getProxyUploadLimitSpeed() != null);
+        }
+        var users = items.stream().map(SaveStorageUserPermissionRequest.Item::getUserId).distinct().sorted().toList();
+        if (users.size() != items.size()) {
+            throw new BizException(ErrorCode.BIZ_STORAGE_USER_PERMISSION_PARAM_INVALID, "用户 ID 不能重复");
+        }
+        for (int start = 0; start < users.size(); start += 400) {
+            var ids = users.subList(start, Math.min(start + 400, users.size()));
+            if (userMapper.selectCount(Wrappers.<User>lambdaQuery().in(User::getId, ids)) != ids.size()) {
+                throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
+            }
+        }
+        saveStoragePermission(request);
+    }
+
+    /**
      * 存储源视角：保存指定存储源下的用户权限。
      *
      * @param   request
@@ -387,17 +416,14 @@ public class UserStorageSourceService {
             return;
         }
 
-        boolean downloadConfigurable = storageSourceCapabilityService.isProxyDownloadLimitConfigurable(storageId);
-        boolean uploadConfigurable = storageSourceCapabilityService.isProxyUploadLimitConfigurable(storageId);
-
         List<UserStorageSource> rows = new ArrayList<>(items.size());
         for (SaveStorageUserPermissionRequest.Item item : items) {
-            if (item.getUserId() == null) {
+            if (item == null || item.getUserId() == null) {
                 throw new BizException(ErrorCode.BIZ_STORAGE_USER_PERMISSION_PARAM_INVALID, "用户 ID 不能为空");
             }
-            String rootPath = userStorageRootPathNormalizer.normalize(item.getRootPath());
+            String rootPath = item.getRootPath();
             String username = null;
-            if (rootPath.contains("${") && UserConstant.NEW_USER_TEMPLATE_ID.equals(item.getUserId())) {
+            if (UserConstant.NEW_USER_TEMPLATE_ID.equals(item.getUserId()) && rootPath != null && rootPath.contains("${")) {
                 User user = userQueryService.getById(item.getUserId());
                 if (user == null) {
                     throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
@@ -412,9 +438,8 @@ public class UserStorageSourceService {
             row.setRootPath(rootPath);
             row.setEnable(BooleanUtils.isTrue(item.getEnable()));
             row.setPermissions(item.getPermissions() == null ? Collections.emptySet() : item.getPermissions());
-            // 存储源当前代理模式不支持限速时，忽略请求中的限速值，避免写入无效限速
-            row.setProxyLimitSpeed(downloadConfigurable ? item.getProxyLimitSpeed() : null);
-            row.setProxyUploadLimitSpeed(uploadConfigurable ? item.getProxyUploadLimitSpeed() : null);
+            row.setProxyLimitSpeed(item.getProxyLimitSpeed());
+            row.setProxyUploadLimitSpeed(item.getProxyUploadLimitSpeed());
             rows.add(row);
         }
 
@@ -479,7 +504,7 @@ public class UserStorageSourceService {
         Integer fromId = userCopyEvent.getFromId();
         Integer newId = userCopyEvent.getNewId();
 
-        List<UserStorageSource> userStorageSourceList = userStorageSourceMapper.selectByUserId(fromId);
+        List<UserStorageSource> userStorageSourceList = userStorageSourceMapper.selectExistingStorageGrants(fromId);
 
         for (UserStorageSource userStorageSource : userStorageSourceList) {
             UserStorageSource newUserStorageSource = new UserStorageSource();

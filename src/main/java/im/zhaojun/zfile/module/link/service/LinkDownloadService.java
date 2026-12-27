@@ -29,6 +29,7 @@ import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
 import im.zhaojun.zfile.module.storage.model.enums.FileTypeEnum;
 import im.zhaojun.zfile.module.storage.service.StorageSourceService;
 import im.zhaojun.zfile.module.storage.service.base.AbstractBaseFileService;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
@@ -73,7 +74,7 @@ public class LinkDownloadService {
         if (BooleanUtils.isNotTrue(systemConfigDTO.getShowPathLink())) {
             throw new ForbiddenAccessException(ErrorCode.BIZ_DIRECT_LINK_NOT_ALLOWED);
         }
-        return handleDownload(storageKey, filePath, null, DownloadLog.DOWNLOAD_TYPE_DIRECT_LINK);
+        return handleDownload(storageKey, filePath, null, systemConfigDTO.getRecordDirectLinkDownloadLog());
     }
 
     @RefererCheck
@@ -107,7 +108,7 @@ public class LinkDownloadService {
         String filePath = shortLink.getUrl();
         fileAccessRules.requireOperationAllowed(
                 shortLink.getUserId(), storageId, filePath, FileTypeEnum.FILE);
-        return handleDownload(storageKey, filePath, shortKey, DownloadLog.DOWNLOAD_TYPE_SHORT_LINK);
+        return handleDownload(storageKey, filePath, shortKey, systemConfigDTO.getRecordShortLinkDownloadLog());
     }
 
     /**
@@ -120,14 +121,14 @@ public class LinkDownloadService {
      *          文件路径
      *
      * @param   shortKey
-     *          短链接 key
+     *          短链接 key，路径直链传 null
      *
-     * @param   downloadType
-     *          下载类型, 直链下载(directLink)或短链下载(shortLink)
+     * @param   recordDownloadLog
+     *          当前入口的下载日志开关
      */
-    private ResponseEntity<?> handleDownload(String storageKey, String filePath, String shortKey, String downloadType) {
+    private ResponseEntity<?> handleDownload(String storageKey, String filePath, String shortKey, Boolean recordDownloadLog) {
         FileUtils.checkPathSecurity(filePath);
-        String fileAlias = StringUtils.equals(downloadType, DownloadLog.DOWNLOAD_TYPE_DIRECT_LINK) ? filePath : shortKey;
+        String fileAlias = shortKey == null ? filePath : shortKey;
 
         AbstractBaseFileService<?> fileService;
         try {
@@ -153,7 +154,7 @@ public class LinkDownloadService {
 
         String downloadUrl;
         try {
-            downloadUrl = fileService.getDownloadUrl(filePath);
+            downloadUrl = fileService.resolveLinkDownloadUrl(filePath);
         } catch (NotFoundAccessException e) {
             throw e;
         } catch (BizException e) {
@@ -162,57 +163,55 @@ public class LinkDownloadService {
             throw new ErrorPageBizException(ErrorCode.SYSTEM_ERROR, cannotDownloadMessage("获取", storageKey, fileAlias), e);
         }
 
-        if (StringUtils.isEmpty(downloadUrl)) {
+        if (StringUtils.isBlank(downloadUrl)) {
             throw new ErrorPageBizException(ErrorCode.BIZ_FILE_NOT_EXIST, "获取" + fileReference(storageKey, fileAlias) + " 下载链接为空, 无法下载.");
         }
 
         String backendUrl = systemConfigService.getAxiosFromDomainOrSetting();
         String proxyDispatchPath = LocalProxyDownloadUtils.resolveDispatchPath(downloadUrl, backendUrl);
-        String loggedDownloadUrl = proxyDispatchPath == null
-                ? downloadUrl
-                : LocalProxyDownloadUtils.appendQueryParamIfAbsent(downloadUrl,
-                        ProxyDownloadController.LOGGED_PARAM, ProxyDownloadController.LOGGED_PARAM_VALUE);
+        ResponseEntity<?> response;
+        if (StringUtils.equalsIgnoreCase(FileUtil.extName(filePath), "m3u8")) {
+            boolean localProxy = proxyDispatchPath != null;
+            String url = localProxy ? suppressProxyLog(downloadUrl) : downloadUrl;
+            String content = HttpUtil.getTextContent(url, localProxy);
+            response = ResponseEntity.ok()
+                    .contentType(MediaType.parseMediaType("application/vnd.apple.mpegurl;charset=utf-8"))
+                    .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                            .filename(FileUtils.getName(filePath), StandardCharsets.UTF_8).build().toString())
+                    .body(content);
+        } else if (proxyDispatchPath != null) {
+            if (!forwardProxyDownload(suppressProxyLog(proxyDispatchPath))) {
+                return null;
+            }
+            response = null;
+        } else {
+            response = redirectWithoutCache(downloadUrl);
+        }
 
-        // 异步记录下载日志（通过事件发布，避免阻塞下载请求）
-        // 直链、短链分别由各自的记录开关控制
-        SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
-        Boolean recordDownloadLog = StringUtils.equals(downloadType, DownloadLog.DOWNLOAD_TYPE_DIRECT_LINK)
-                ? systemConfig.getRecordDirectLinkDownloadLog()
-                : systemConfig.getRecordShortLinkDownloadLog();
         if (BooleanUtils.isTrue(recordDownloadLog)) {
+            String downloadType = shortKey == null ? DownloadLog.DOWNLOAD_TYPE_DIRECT_LINK : DownloadLog.DOWNLOAD_TYPE_SHORT_LINK;
             DownloadLog downloadLog = new DownloadLog(downloadType, filePath, storageKey, shortKey);
             eventPublisher.publishEvent(new DownloadLogEvent(downloadLog));
         }
+        return response;
+    }
 
-        // 判断下载链接是否为 m3u8 格式, 如果是则返回 m3u8 内容.
-        if (StringUtils.equalsIgnoreCase(FileUtil.extName(filePath), "m3u8")) {
-            String textContent = HttpUtil.getTextContent(loggedDownloadUrl);
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.parseMediaType("application/vnd.apple.mpegurl;charset=utf-8"));
-            ContentDisposition contentDisposition = ContentDisposition
-                    .builder("attachment")
-                    .filename(FileUtils.getName(filePath), StandardCharsets.UTF_8)
-                    .build();
-            headers.setContentDisposition(contentDisposition);
+    private static String suppressProxyLog(String url) {
+        return LocalProxyDownloadUtils.appendQueryParamIfAbsent(url,
+                ProxyDownloadController.LOGGED_PARAM, ProxyDownloadController.LOGGED_PARAM_VALUE);
+    }
 
-            return ResponseEntity.ok()
-                    .headers(headers)
-                    .body(textContent);
+    private static boolean forwardProxyDownload(String dispatchPath) {
+        var request = RequestHolder.getRequest();
+        var response = RequestHolder.getResponse();
+        try {
+            request.getRequestDispatcher(dispatchPath).forward(request, response);
+        } catch (Exception e) {
+            throw new SystemException("内部转发代理下载请求失败", e);
         }
-
-        if (proxyDispatchPath != null) {
-            try {
-                String dispatchPath = LocalProxyDownloadUtils.appendQueryParamIfAbsent(proxyDispatchPath,
-                        ProxyDownloadController.LOGGED_PARAM, ProxyDownloadController.LOGGED_PARAM_VALUE);
-                RequestHolder.getRequest().getRequestDispatcher(dispatchPath)
-                             .forward(RequestHolder.getRequest(), RequestHolder.getResponse());
-                return null;
-            } catch (Exception e) {
-                throw new SystemException("内部转发代理下载请求失败", e);
-            }
-        }
-
-        return redirectWithoutCache(loggedDownloadUrl);
+        // 转发时异常可能已被 MVC 处理为错误响应或跳转到错误页。
+        return response.getStatus() == HttpServletResponse.SC_OK
+                || response.getStatus() == HttpServletResponse.SC_PARTIAL_CONTENT;
     }
 
     /**

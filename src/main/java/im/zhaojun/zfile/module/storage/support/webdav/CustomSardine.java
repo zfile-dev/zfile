@@ -56,6 +56,7 @@ public class CustomSardine extends SardineImpl {
     public CloseableHttpResponse getRange(String url, String range) throws IOException {
         HttpGet get = new HttpGet(url);
         get.setHeader(HttpHeaders.RANGE, range);
+        get.setHeader(HttpHeaders.ACCEPT_ENCODING, "identity");
         return (CloseableHttpResponse) execute(get);
     }
 
