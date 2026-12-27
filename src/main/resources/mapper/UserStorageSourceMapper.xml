@@ -52,7 +52,18 @@
         where storage_source_id = #{storageId,jdbcType=INTEGER}
     </delete>
 
-    <select id="getDTOListByUserId" resultMap="UserStorageSourceDetailDTOResultMap">
+    <sql id="GrantsWithStorage">
+        from user_storage_source uss
+        join storage_source ss on ss.id = uss.storage_source_id
+    </sql>
+
+    <select id="selectExistingStorageGrants" resultMap="BaseResultMap">
+        select uss.*
+        <include refid="GrantsWithStorage"/>
+        where uss.user_id = #{userId}
+    </select>
+
+    <select id="getDTOListByUserIds" resultMap="UserStorageSourceDetailDTOResultMap">
         <!--@mbg.generated-->
         select uss.id,
                uss.user_id,
@@ -65,16 +76,12 @@
                ss.type as storage_source_type,
                ss.enable as storage_source_enable,
                uss.permissions
-        from
-            user_storage_source uss
-        left join
-            storage_source ss
-        on
-            uss.storage_source_id = ss.id
-        where
-            user_id = #{userId,jdbcType=INTEGER}
-        ORDER BY
-            coalesce(ss.order_num, -1), ss.id desc
+        <include refid="GrantsWithStorage"/>
+        where uss.user_id in
+        <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+            #{userId}
+        </foreach>
+        order by uss.user_id, coalesce(ss.order_num, -1), ss.id desc
     </select>
 
     <select id="getByUserIdAndStorageId" resultMap="BaseResultMap">
@@ -129,6 +136,15 @@
         select *
         from user_storage_source
         where user_id = #{userId,jdbcType=INTEGER}
+    </select>
+
+    <select id="selectUserGrants" resultMap="BaseResultMap">
+        select <include refid="Base_Column_List"/>
+        from user_storage_source
+        where user_id = #{userId} and storage_source_id in
+        <foreach collection="storageIds" item="storageId" open="(" separator="," close=")">
+            #{storageId}
+        </foreach>
     </select>
 
     <select id="countCustomProxyLimitSpeedByStorageId" resultType="long">

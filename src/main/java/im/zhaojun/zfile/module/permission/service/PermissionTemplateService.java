@@ -48,6 +48,14 @@ public class PermissionTemplateService {
                 Wrappers.<PermissionTemplate>lambdaQuery().orderByAsc(PermissionTemplate::getId));
     }
 
+    public PermissionTemplate requireTemplate(Integer id) {
+        PermissionTemplate template = permissionTemplateMapper.selectById(id);
+        if (template == null) {
+            throw new BizException(ErrorCode.BIZ_PERMISSION_TEMPLATE_NOT_FOUND);
+        }
+        return template;
+    }
+
     /**
      * 新增或编辑权限模板。
      *
@@ -73,10 +81,7 @@ public class PermissionTemplateService {
             return template.getId();
         }
 
-        PermissionTemplate old = permissionTemplateMapper.selectById(request.getId());
-        if (old == null) {
-            throw new BizException(ErrorCode.BIZ_PERMISSION_TEMPLATE_NOT_FOUND);
-        }
+        PermissionTemplate old = requireTemplate(request.getId());
         template.setId(request.getId());
         permissionTemplateMapper.updateById(template);
         auditLogService.success(AuditLogActionEnum.PERMISSION_TEMPLATE_UPDATE, "PERMISSION_TEMPLATE",
@@ -94,10 +99,7 @@ public class PermissionTemplateService {
      */
     @CacheEvict(allEntries = true)
     public void delete(Integer id) {
-        PermissionTemplate template = permissionTemplateMapper.selectById(id);
-        if (template == null) {
-            throw new BizException(ErrorCode.BIZ_PERMISSION_TEMPLATE_NOT_FOUND);
-        }
+        PermissionTemplate template = requireTemplate(id);
         permissionTemplateMapper.deleteById(id);
         auditLogService.success(AuditLogActionEnum.PERMISSION_TEMPLATE_DELETE, "PERMISSION_TEMPLATE",
                 id, template.getName(), "删除权限模板", buildAuditDetail(template, null));

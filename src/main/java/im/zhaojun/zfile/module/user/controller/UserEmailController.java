@@ -1,6 +1,7 @@
 package im.zhaojun.zfile.module.user.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
+import cn.dev33.satoken.annotation.SaCheckRole;
 import im.zhaojun.zfile.core.annotation.ApiLimit;
 import im.zhaojun.zfile.core.annotation.DemoDisable;
 import im.zhaojun.zfile.core.exception.ErrorCode;
@@ -20,6 +21,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -55,6 +58,20 @@ public class UserEmailController {
         }
         return AjaxJson.getSuccessData(new UserEmailResult(user.getEmail(), user.getEmailVerified(),
                 user.getPendingEmail(), StringUtils.isNotBlank(user.getPassword())));
+    }
+
+    public record UnbindEmailRequest(@NotBlank @Size(max = 320) String email, @Size(max = 512) String currentPassword) {
+    }
+
+    @PostMapping("/unbind")
+    @SaCheckRole("admin")
+    @DemoDisable
+    @ApiLimit(timeout = 60, maxCount = 10)
+    @Operation(summary = "解绑当前管理员的邮箱")
+    public AjaxJson<Void> unbind(@RequestBody @Valid UnbindEmailRequest request) {
+        accountEmailService.unbind(ZFileAuthUtil.getCurrentUserId(), request.email(),
+                passwordTransferCryptoService.decryptIfEncrypted(request.currentPassword()));
+        return AjaxJson.getSuccess("邮箱解绑成功");
     }
 
     /**

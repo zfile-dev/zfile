@@ -27,7 +27,8 @@ public class ZFileAuthUtil {
      */
     public static User getCurrentUser() {
         Integer executionUserId = UserExecutionContext.getUserId();
-        if (executionUserId != null) {
+        if (executionUserId != null && !(ShareAccessContext.isShareAccess()
+                && im.zhaojun.zfile.module.mcp.McpExecutionContext.current() != null)) {
             return userQueryService().getById(executionUserId);
         }
 
@@ -56,7 +57,8 @@ public class ZFileAuthUtil {
      */
     public static Integer getCurrentUserId() {
         Integer executionUserId = UserExecutionContext.getUserId();
-        if (executionUserId != null) {
+        if (executionUserId != null && !(ShareAccessContext.isShareAccess()
+                && im.zhaojun.zfile.module.mcp.McpExecutionContext.current() != null)) {
             return executionUserId;
         }
 

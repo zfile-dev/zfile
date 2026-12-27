@@ -18,6 +18,8 @@ public class PatchAdminProfileRequest {
 
     private List<UserStorageSource> userStorageSourceList;
 
+    private boolean replaceStoragePermissions;
+
     private String adminLoginRedirect;
 
 }

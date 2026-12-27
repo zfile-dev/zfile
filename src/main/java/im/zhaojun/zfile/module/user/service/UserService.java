@@ -130,28 +130,29 @@ public class UserService {
         if (user == null) {
             throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
         }
-        UserDetailResponse userDetail = assembleUserDetail(user, userSsoBindingMapper.listProvidersByUserIds(List.of(userId)));
+        SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
+        UserDetailResponse userDetail = assembleUserDetail(user, userSsoBindingMapper.listProvidersByUserIds(List.of(userId)),
+                userStorageSourceMapper.getDTOListByUserIds(List.of(userId)), userPasskeyMapper.countByUserId(userId),
+                user2FAService.isEnabled(userId), systemConfig);
+        externalAccountPolicy.fillUserDetail(userDetail);
         if (isAdmin(userId)) {
-            SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
             userDetail.setAdminLoginRedirect(systemConfig.getAdminLoginRedirect());
         }
         return userDetail;
     }
 
 
-    private UserDetailResponse assembleUserDetail(User user, List<UserSsoProvider> providers) {
-        Integer userId = user.getId();
-        List<UserStorageSourceDetailDTO> userStorageListByUserId = userStorageSourceMapper.getDTOListByUserId(userId);
+    private UserDetailResponse assembleUserDetail(User user, List<UserSsoProvider> providers,
+                                                  List<UserStorageSourceDetailDTO> userStorageListByUserId,
+                                                  int passkeys, boolean twoFaEnabled, SystemConfigDTO systemConfig) {
         userStorageListByUserId.forEach(userStorageSource -> {
             Integer storageSourceId = userStorageSource.getStorageSourceId();
-            userStorageSource.setProxyDownloadLimitConfigurable(
-                    storageSourceCapabilityService.isProxyDownloadLimitConfigurable(storageSourceId));
-            userStorageSource.setProxyUploadLimitConfigurable(
-                    storageSourceCapabilityService.isProxyUploadLimitConfigurable(storageSourceId));
+            var limits = storageSourceCapabilityService.proxyLimits(storageSourceId);
+            userStorageSource.setProxyDownloadLimitConfigurable(limits.download());
+            userStorageSource.setProxyUploadLimitConfigurable(limits.upload());
         });
 
-        int passkeys = userPasskeyMapper.countByUserId(userId);
-        UserDetailResponse response = UserDetailResponse.builder()
+        return UserDetailResponse.builder()
                 .id(user.getId())
                 .username(user.getUsername())
                 .nickname(user.getNickname())
@@ -163,14 +164,12 @@ public class UserService {
                 .createTime(user.getCreateTime())
                 .userStorageSourceList(userStorageListByUserId)
                 .defaultPermissions(user.getDefaultPermissions())
-                .twoFaEnabled(user2FAService.isEnabled(userId))
+                .twoFaEnabled(twoFaEnabled)
                 .passkeyCount(passkeys)
-                .availableLoginMethods(LoginPolicy.available(user, systemConfigService.getSystemConfig(), passkeys, providers))
+                .availableLoginMethods(LoginPolicy.available(user, systemConfig, passkeys, providers))
                 .ssoBindingCount(providers.size())
                 .ssoProviders(providers)
                 .build();
-        externalAccountPolicy.fillUserDetail(response);
-        return response;
     }
 
 
@@ -206,20 +205,40 @@ public class UserService {
 
         List<User> users = userMapper.selectList(queryWrapper);
 
-        // 按批读取绑定摘要，避免逐用户查询和重复传输服务商图标。
-        Map<Integer, List<UserSsoProvider>> providers = new HashMap<>();
+        if (users.isEmpty()) {
+            return userDetailResponseList;
+        }
+
+        SystemConfigDTO systemConfig = systemConfigService.getSystemConfig();
         for (int start = 0; start < users.size(); start += 400) {
-            var ids = users.subList(start, Math.min(start + 400, users.size())).stream().map(User::getId).toList();
+            var batch = users.subList(start, Math.min(start + 400, users.size()));
+            var ids = batch.stream().map(User::getId).toList();
+            Map<Integer, List<UserSsoProvider>> providers = new HashMap<>();
             for (var provider : userSsoBindingMapper.listProvidersByUserIds(ids)) {
                 providers.computeIfAbsent(provider.userId(), key -> new ArrayList<>()).add(provider);
             }
-        }
-        users.forEach(user -> userDetailResponseList.add(
-                assembleUserDetail(user, providers.getOrDefault(user.getId(), List.of()))));
-        if (Boolean.TRUE.equals(queryObj.getHideDisabledStorage())) {
-            userDetailResponseList.forEach(userDetailResponse -> {
-                userDetailResponse.getUserStorageSourceList().removeIf(userStorageSourceDetailDTO -> !userStorageSourceDetailDTO.getEnable());
-            });
+            Map<Integer, List<UserStorageSourceDetailDTO>> storages = new HashMap<>();
+            for (var storage : userStorageSourceMapper.getDTOListByUserIds(ids)) {
+                if (!Boolean.TRUE.equals(queryObj.getHideDisabledStorage()) || Boolean.TRUE.equals(storage.getEnable())) {
+                    storages.computeIfAbsent(storage.getUserId(), key -> new ArrayList<>()).add(storage);
+                }
+            }
+            Map<Integer, UserMapper.LoginSummary> summaries = new HashMap<>();
+            for (var summary : userMapper.listLoginSummaries(ids)) {
+                summaries.put(summary.userId(), summary);
+            }
+            List<UserDetailResponse> details = new ArrayList<>(batch.size());
+            for (User user : batch) {
+                Integer id = user.getId();
+                var summary = summaries.get(id);
+                if (summary == null) {
+                    throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
+                }
+                details.add(assembleUserDetail(user, providers.getOrDefault(id, List.of()), storages.getOrDefault(id, List.of()),
+                        summary.passkeyCount(), summary.twoFaEnabled(), systemConfig));
+            }
+            externalAccountPolicy.fillUserDetails(details);
+            userDetailResponseList.addAll(details);
         }
         return userDetailResponseList;
     }

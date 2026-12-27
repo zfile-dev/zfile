@@ -23,6 +23,18 @@
     id, `username`, `nickname`, `email`, email_verified, pending_email, login_policy, `password`, salt, `enable`, create_time, update_time, default_permissions
   </sql>
 
+  <select id="listLoginSummaries" resultType="im.zhaojun.zfile.module.user.mapper.UserMapper$LoginSummary">
+    select u.id as userId, count(p.id) as passkeyCount, coalesce(t.enabled, false) as twoFaEnabled
+    from `user` u
+    left join user_passkey p on p.user_id = u.id
+    left join user_2fa t on t.user_id = u.id
+    where u.id in
+    <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+      #{userId}
+    </foreach>
+    group by u.id, t.enabled
+  </select>
+
   <select id="findIdByUsername" resultType="int">
     select
          id

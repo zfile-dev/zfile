@@ -146,7 +146,7 @@ public class UserCommandService {
         boolean create = saveUserRequest.getId() == null;
         User oldUser = create ? null : userMapper.selectById(saveUserRequest.getId());
         boolean externallyManaged = !create && externalAccountPolicy.isExternallyManaged(saveUserRequest.getId());
-        if (externallyManaged && oldUser == null) {
+        if ((externallyManaged || saveUserRequest.isMergeStoragePermissions()) && oldUser == null) {
             throw new BizException(ErrorCode.BIZ_USER_NOT_EXIST);
         }
 
@@ -165,6 +165,8 @@ public class UserCommandService {
         if (prepared != null && !LoginPolicy.allows(effectivePolicy, LoginType.PASSWORD)) {
             throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "此账号未允许密码登录");
         }
+        boolean preserveEmail = UserConstant.ADMIN_ID.equals(user.getId()) && saveUserRequest.isMergeStoragePermissions()
+                && saveUserRequest.getEmail() == null && saveUserRequest.getEmailVerified() == null;
         if (externallyManaged) {
             user.setUsername(oldUser.getUsername());
             user.setNickname(oldUser.getNickname());
@@ -173,8 +175,10 @@ public class UserCommandService {
         } else {
             user.setUsername(saveUserRequest.getUsername());
             user.setNickname(saveUserRequest.getNickname());
-            user.setEmail(userAccountIdentifierService.normalizeEmail(saveUserRequest.getEmail()));
-            user.setEmailVerified(Boolean.TRUE.equals(saveUserRequest.getEmailVerified()));
+            if (!preserveEmail) {
+                user.setEmail(userAccountIdentifierService.normalizeEmail(saveUserRequest.getEmail()));
+                user.setEmailVerified(Boolean.TRUE.equals(saveUserRequest.getEmailVerified()));
+            }
         }
         userAccountIdentifierService.validateAvailable(user.getUsername(), user.getEmail(), user.getId());
         user.setEnable(saveUserRequest.getEnable());
@@ -187,9 +191,17 @@ public class UserCommandService {
         }
         if (create) {
             userLicensePolicy.checkCanCreateUser();
+            if (prepared == null && requiresInitialPassword(policy)) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "新增用户允许密码登录时，请设置密码");
+            }
             userMapper.insert(user);
         } else {
             userMapper.updateById(user);
+            if (preserveEmail) {
+                // 邮箱由独立的验证流程维护，仅为返回值和审计补齐未写入的字段。
+                user.setEmail(oldUser.getEmail());
+                user.setEmailVerified(oldUser.getEmailVerified());
+            }
             if (policyChanged) {
                 loginPolicies.changed(user.getId(), policy);
             } else if (UserConstant.ADMIN_ID.equals(user.getId()) && oldUser != null &&
@@ -197,7 +209,13 @@ public class UserCommandService {
                 loginPolicies.requireAccess(user.getId());
             }
         }
-        userStorageSourceCommandService.syncByUserId(user.getId(), grants);
+        if (!saveUserRequest.isMergeStoragePermissions()) {
+            userStorageSourceCommandService.syncByUserId(user.getId(), grants);
+        } else if (grants != null && !grants.isEmpty()) {
+            userStorageSourceCommandService.mergeByUserId(user.getId(), grants);
+        } else if (user.getEnable() != null && !Objects.equals(user.getEnable(), oldUser.getEnable())) {
+            zfileCacheManager.clearUserEnableStorageSourceCache(user.getId());
+        }
         updateAdminLoginRedirectIfNeeded(saveUserRequest.getId(), saveUserRequest.getAdminLoginRedirect());
         auditLogService.success(create ? AuditLogActionEnum.USER_CREATE : AuditLogActionEnum.USER_UPDATE,
                 "USER", user.getId(), user.getUsername(),
@@ -223,6 +241,16 @@ public class UserCommandService {
 
         User update = new User();
         update.setId(userId);
+        String policy = patch.getLoginPolicy();
+        if (policy != null) {
+            if (externallyManaged || UserConstant.VIRTUAL_USER_IDS.contains(userId)) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "此账号不支持修改登录方式");
+            }
+            loginPolicies.validate(policy, false);
+            if (!policy.equals(oldUser.getLoginPolicy())) {
+                update.setLoginPolicy(policy);
+            }
+        }
         boolean clearEmail = false;
         if (!externallyManaged) {
             update.setUsername(patch.getUsername());
@@ -247,7 +275,7 @@ public class UserCommandService {
         update.setEnable(patch.getEnable());
         update.setDefaultPermissions(patch.getDefaultPermissions());
         if (prepared != null) {
-            LoginPolicy.require(oldUser, LoginType.PASSWORD);
+            LoginPolicy.require(update.getLoginPolicy() == null ? oldUser : update, LoginType.PASSWORD);
         }
         applyPreparedPassword(update, oldUser, prepared);
 
@@ -257,15 +285,21 @@ public class UserCommandService {
             normalizeUserStorageRootPaths(grants, userId, effectiveUsername);
         }
         if (hasUserColumnChanges(update, prepared != null)) {
-            userMapper.updateById(update);
+            int affected = userMapper.updateById(update);
+            if (update.getLoginPolicy() != null) {
+                if (affected != 1) {
+                    throw new BizException(ErrorCode.BIZ_CONFLICT, "用户已变更，请重新加载");
+                }
+                loginPolicies.changed(userId, policy);
+            }
         }
         if (clearEmail) {
             userMapper.update(null, Wrappers.<User>lambdaUpdate()
                     .eq(User::getId, userId)
                     .set(User::getEmail, null));
         }
-        if (grants != null) {
-            userStorageSourceCommandService.syncByUserId(userId, grants);
+        if (grants != null && (!grants.isEmpty() || patch.isReplaceStoragePermissions())) {
+            patchGrants(userId, grants, patch.isReplaceStoragePermissions());
         } else if (update.getEnable() != null && !Objects.equals(update.getEnable(), oldUser.getEnable())) {
             zfileCacheManager.clearUserEnableStorageSourceCache(userId);
         }
@@ -299,13 +333,28 @@ public class UserCommandService {
         }
         if (patch.getUserStorageSourceList() != null) {
             normalizeUserStorageRootPaths(patch.getUserStorageSourceList(), UserConstant.ADMIN_ID, original.getUsername());
-            userStorageSourceCommandService.syncByUserId(UserConstant.ADMIN_ID, patch.getUserStorageSourceList());
+            patchGrants(UserConstant.ADMIN_ID, patch.getUserStorageSourceList(), patch.isReplaceStoragePermissions());
         }
         updateAdminLoginRedirectIfNeeded(UserConstant.ADMIN_ID, patch.getAdminLoginRedirect());
         if (!changes.isEmpty()) {
             auditLogService.success(AuditLogActionEnum.USER_UPDATE, "USER", UserConstant.ADMIN_ID, original.getUsername(),
                     "更新管理员资料", AuditValueFormatter.buildChangeDetail(changes));
         }
+    }
+
+    private void patchGrants(Integer userId, List<UserStorageSource> grants, boolean replace) {
+        if (replace) {
+            userStorageSourceCommandService.syncByUserId(userId, grants);
+        } else if (!grants.isEmpty()) {
+            userStorageSourceCommandService.mergeByUserId(userId, grants);
+        }
+    }
+
+    private boolean requiresInitialPassword(String policy) {
+        if (policy == null || LoginPolicy.INHERIT.equals(policy)) {
+            return Boolean.TRUE.equals(systemConfigService.getSystemConfig().getPasswordLoginEnable());
+        }
+        return LoginPolicy.allows(policy, LoginType.PASSWORD);
     }
 
     private void applyPreparedPassword(User target, User oldUser, PasswordPolicyService.PreparedPassword prepared) {
@@ -319,6 +368,7 @@ public class UserCommandService {
 
     private boolean hasUserColumnChanges(User update, boolean passwordChanged) {
         return passwordChanged
+                || update.getLoginPolicy() != null
                 || update.getUsername() != null
                 || update.getNickname() != null
                 || update.getEmail() != null

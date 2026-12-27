@@ -15,7 +15,7 @@ public interface UserStorageSourceMapper extends BaseMapper<UserStorageSource> {
 
     int deleteByStorageId(@Param("storageId") Integer storageId);
 
-    List<UserStorageSourceDetailDTO> getDTOListByUserId(@Param("userId") Integer userId);
+    List<UserStorageSourceDetailDTO> getDTOListByUserIds(@Param("userIds") List<Integer> userIds);
 
     UserStorageSource getByUserIdAndStorageId(@Param("userId") Integer userId, @Param("storageId") Integer storageId);
 
@@ -36,6 +36,10 @@ public interface UserStorageSourceMapper extends BaseMapper<UserStorageSource> {
     List<UserStorageSource> selectByStorageId(@Param("storageId") Integer storageId);
 
     List<UserStorageSource> selectByUserId(@Param("userId") Integer userId);
+
+    List<UserStorageSource> selectExistingStorageGrants(@Param("userId") Integer userId);
+
+    List<UserStorageSource> selectUserGrants(@Param("userId") Integer userId, @Param("storageIds") List<Integer> storageIds);
 
     long countCustomProxyLimitSpeedByStorageId(@Param("storageId") Integer storageId);
 

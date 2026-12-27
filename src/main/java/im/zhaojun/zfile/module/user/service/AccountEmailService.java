@@ -65,13 +65,24 @@ public class AccountEmailService {
     public void bind(Integer userId, String rawEmail, String code, String currentPassword) {
         User user = requireUser(userId);
         String email = requireBindableEmail(user, rawEmail);
+        verifyCurrentPassword(user, currentPassword);
+        EmailCodeEngine.VerifiedCode verifiedCode = accountEmailCodeService.verify(userId, email, AccountEmailCodePurpose.BIND_EMAIL, code);
+        accountEmailTransactionService.bind(userId, email, user.getPassword(), verifiedCode);
+    }
+
+    public void unbind(Integer userId, String email, String currentPassword) {
+        User user = requireUser(userId);
+        externalAccountPolicy.requireLocallyManaged(userId);
+        verifyCurrentPassword(user, currentPassword);
+        accountEmailTransactionService.unbind(userId, email, user.getPassword());
+    }
+
+    private void verifyCurrentPassword(User user, String currentPassword) {
         if (StringUtils.isNotBlank(user.getPassword())
                 && (StringUtils.isBlank(currentPassword)
                 || !PasswordVerifyUtils.verify(user.getPassword(), user.getSalt(), currentPassword))) {
             throw new BizException(ErrorCode.BIZ_OLD_PASSWORD_ERROR);
         }
-        EmailCodeEngine.VerifiedCode verifiedCode = accountEmailCodeService.verify(userId, email, AccountEmailCodePurpose.BIND_EMAIL, code);
-        accountEmailTransactionService.bind(userId, email, user.getPassword(), verifiedCode);
     }
 
     private User requireUser(Integer userId) {
@@ -83,14 +94,14 @@ public class AccountEmailService {
     }
 
     /**
-     * 校验用户可由本系统管理邮箱，且目标邮箱不同于当前邮箱、未被其他账号占用。
+     * 校验用户可由本系统管理邮箱，且目标邮箱尚未验证、未被其他账号占用。
      *
      * @return  规范化后的目标邮箱
      */
     private String requireBindableEmail(User user, String rawEmail) {
         externalAccountPolicy.requireLocallyManaged(user.getId());
         String email = identifierService.normalizeEmail(rawEmail);
-        if (Objects.equals(email, user.getEmail())) {
+        if (Objects.equals(email, user.getEmail()) && Boolean.TRUE.equals(user.getEmailVerified())) {
             throw new BizException(ErrorCode.BIZ_CONFLICT, "目标邮箱已是当前绑定邮箱，无需重复验证");
         }
         identifierService.validateAvailable(user.getUsername(), email, user.getId());
