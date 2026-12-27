@@ -220,6 +220,7 @@ public class ShareLinkService {
 
         CreateShareLinkResult result = new CreateShareLinkResult();
         result.setShareKey(shareKey);
+        result.setIgnoreFolderPassword(shareLink.getIgnoreFolderPassword());
         return result;
     }
 
@@ -254,7 +255,7 @@ public class ShareLinkService {
         return verifyPassword(shareLink, password, null, AuditLogSceneEnum.VERIFY) ? buildVisitorShareInfo(shareLink) : null;
     }
 
-    ShareLink getPasswordVerifiedShareLink(String shareKey, String password, String path, AuditLogSceneEnum scene) {
+    public ShareLink getPasswordVerifiedShareLink(String shareKey, String password, String path, AuditLogSceneEnum scene) {
         ShareLink shareLink = getVisitableShareLink(shareKey);
         if (!verifyPassword(shareLink, password, path, scene)) {
             throw new BizException(ErrorCode.BIZ_SHARE_PASSWORD_ERROR);
@@ -330,7 +331,12 @@ public class ShareLinkService {
         }
         String visitorIp = ClientIpUtils.getRequiredClientIp();
         shareAccessLimiter.checkLookupAllowed(visitorIp);
-        return getValidShareLink(shareKey, visitorIp);
+        var link = getValidShareLink(shareKey, visitorIp);
+        var allowed = im.zhaojun.zfile.module.mcp.McpExecutionContext.permittedStorageIds();
+        if (allowed != null && !im.zhaojun.zfile.module.mcp.McpExecutionContext.permitsStorage(storageSourceService.findIdByKey(link.getStorageKey()))) {
+            throw new BizException(ErrorCode.BIZ_FORBIDDEN);
+        }
+        return link;
     }
 
     /**
@@ -351,6 +357,15 @@ public class ShareLinkService {
 
         LambdaQueryWrapper<ShareLink> queryWrapper = buildShareListQueryWrapper(request);
         queryWrapper.eq(ShareLink::getUserId, currentUserId);
+        var allowed = im.zhaojun.zfile.module.mcp.McpExecutionContext.permittedStorageIds();
+        if (allowed != null) {
+            var scope = storageSourceService.findAllEnableOrderByOrderNum(currentUserId).stream()
+                    .filter(s -> allowed.contains(s.getId())).map(s -> s.getKey()).toList();
+            if (scope.isEmpty()) {
+                return emptyPage;
+            }
+            queryWrapper.in(ShareLink::getStorageKey, scope);
+        }
 
         Page<ShareLink> page = shareLinkMapper.selectPage(
                 new Page<>(request.getPage(), request.getLimit()), queryWrapper);

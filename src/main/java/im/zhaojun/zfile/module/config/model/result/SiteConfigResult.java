@@ -16,4 +16,7 @@ public class SiteConfigResult extends UpdateSiteSettingRequest {
     @Schema(title = "是否启用文件收藏功能", description = "全局开关，关闭后前台隐藏收藏入口，后端拒绝新增/取消收藏", example = "true")
     private Boolean favoriteEnabled;
 
+    @Schema(title = "新特性引导起始版本", accessMode = Schema.AccessMode.READ_ONLY)
+    private String releaseGuideBaseline;
+
 }

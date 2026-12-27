@@ -102,6 +102,9 @@ public class FrontSiteConfigResult {
             example = "{\"video\":0,\"audio\":0,\"image\":0,\"pdf\":0,\"text\":1,\"office\":2,\"three3d\":3,\"kkfileview\":4}")
     private String previewerPriority;
 
+    @Schema(title = "文件图标覆盖规则（JSON）")
+    private String fileIconConfig;
+
     @Schema(title = "首页视图模式", description = "all: 展示全部存储源, first: 自动打开首个存储源, mixed: 仅有一个可用存储源时自动打开，否则展示全部存储源", example = "mixed")
     private RootViewModeEnum rootViewMode;
 
@@ -116,6 +119,9 @@ public class FrontSiteConfigResult {
 
     @Schema(title = "是否在前台显示登录按钮", example = "true")
     private Boolean showLogin;
+
+    @Schema(title = "使用独立预览页打开文件", example = "false")
+    private Boolean standalonePreview;
 
     @Schema(title = "默认文件点击习惯", example = "click")
     private FileClickModeEnum fileClickMode;

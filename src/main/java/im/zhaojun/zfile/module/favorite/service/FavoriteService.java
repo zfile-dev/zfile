@@ -10,6 +10,7 @@ import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.util.FileUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
+import im.zhaojun.zfile.module.mcp.McpExecutionContext;
 import im.zhaojun.zfile.module.favorite.mapper.FileFavoriteMapper;
 import im.zhaojun.zfile.module.favorite.model.dto.FavoriteStorageCount;
 import im.zhaojun.zfile.module.favorite.model.entity.FileFavorite;
@@ -109,6 +110,13 @@ public class FavoriteService {
     public void removeFavorite(FavoriteRemoveRequest request) {
         assertFavoriteEnabled();
         Integer userId = currentValidUserId();
+        var allowed = McpExecutionContext.permittedStorageIds();
+        if (allowed != null) {
+            FileFavorite item = fileFavoriteMapper.selectById(request.getFavoriteId());
+            if (item == null || !userId.equals(item.getUserId()) || !allowed.contains(item.getStorageId())) {
+                throw new BizException(ErrorCode.BIZ_FORBIDDEN);
+            }
+        }
         int removed = favoriteCommandService.removeById(userId, request.getFavoriteId());
         if (removed > 0) {
             log.info("按 ID 取消文件收藏, userId: {}, favoriteId: {}", userId, request.getFavoriteId());
@@ -138,6 +146,10 @@ public class FavoriteService {
 
         LambdaQueryWrapper<FileFavorite> queryWrapper = Wrappers.<FileFavorite>lambdaQuery()
                 .eq(FileFavorite::getUserId, userId);
+        var allowed = McpExecutionContext.permittedStorageIds();
+        if (allowed != null) {
+            queryWrapper.in(FileFavorite::getStorageId, allowed);
+        }
         if (StringUtils.isNotBlank(request.getStorageKey())) {
             Integer storageId = storageSourceService.findIdByKey(request.getStorageKey().trim());
             if (storageId == null) {
@@ -178,7 +190,9 @@ public class FavoriteService {
             return Collections.emptyList();
         }
 
+        var allowed = McpExecutionContext.permittedStorageIds();
         return storageSourceService.findAllEnableOrderByOrderNum(userId).stream()
+                .filter(storage -> allowed == null || allowed.contains(storage.getId()))
                 .filter(storage -> counts.containsKey(storage.getId()))
                 .map(storage -> {
                     FavoriteStorageResult result = new FavoriteStorageResult();
@@ -198,8 +212,10 @@ public class FavoriteService {
     public int clearInvalidFavorites() {
         Integer userId = currentValidUserId();
 
+        var allowed = McpExecutionContext.permittedStorageIds();
         List<FileFavorite> all = fileFavoriteMapper.selectList(Wrappers.<FileFavorite>lambdaQuery()
-                .eq(FileFavorite::getUserId, userId));
+                .eq(FileFavorite::getUserId, userId)
+                .in(allowed != null, FileFavorite::getStorageId, allowed));
         if (all.isEmpty()) {
             return 0;
         }

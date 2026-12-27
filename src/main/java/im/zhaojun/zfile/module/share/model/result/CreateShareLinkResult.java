@@ -13,4 +13,6 @@ public class CreateShareLinkResult {
     @Schema(title = "分享链接 key", example = "abc12345")
     private String shareKey;
 
+    private Boolean ignoreFolderPassword;
+
 }

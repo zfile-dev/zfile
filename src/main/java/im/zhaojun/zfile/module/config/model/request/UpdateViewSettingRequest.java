@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 /**
  * @author zhaojun
@@ -56,6 +57,10 @@ public class UpdateViewSettingRequest {
             example = "{\"video\":0,\"audio\":0,\"image\":0,\"pdf\":0,\"text\":1,\"office\":2,\"three3d\":3,\"kkfileview\":4}")
     private String previewerPriority;
 
+    @Schema(title = "文件图标覆盖规则（JSON）")
+    @Size(max = 60 * 1024, message = "图标配置不能超过 60 KB")
+    private String fileIconConfig;
+
     @Schema(title = "是否显示网站公告", example = "true")
     private Boolean showAnnouncement;
 
@@ -79,6 +84,9 @@ public class UpdateViewSettingRequest {
 
     @Schema(title = "管理后台自定义 JS")
     private String adminCustomJs;
+
+    @Schema(title = "使用独立预览页打开文件", example = "false")
+    private Boolean standalonePreview;
 
     @Schema(title = "默认文件点击习惯", example = "click")
     private FileClickModeEnum fileClickMode;

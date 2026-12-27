@@ -10,7 +10,6 @@ import im.zhaojun.zfile.module.config.model.request.PatchViewConfigRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateAccessPageRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateAccessSettingRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateDashboardOrderRequest;
-import im.zhaojun.zfile.module.config.model.request.UpdateFavoriteSettingRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateGuestConfigRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateLinkSettingRequest;
 import im.zhaojun.zfile.module.config.model.request.UpdateMonitorSettingRequest;
@@ -201,6 +200,12 @@ public class AdminConfigApplicationService {
         systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
     }
 
+    public void updateShareAccess(boolean allowAnonymous) {
+        var patch = new SystemConfigDTO();
+        patch.setShareAllowAnonymous(allowAnonymous);
+        systemConfigService.updateSystemConfig(patch);
+    }
+
     public void updateShareConfig(UpdateShareConfigRequest request) {
         adminConfigValidationService.validateShareSetting(request);
         systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
@@ -214,10 +219,6 @@ public class AdminConfigApplicationService {
     }
 
     public void updateMonitorSetting(UpdateMonitorSettingRequest request) {
-        systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
-    }
-
-    public void updateFavoriteSetting(UpdateFavoriteSettingRequest request) {
         systemConfigService.updateSystemConfig(systemConfigConvert.toSystemConfigDTO(request));
     }
 

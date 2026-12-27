@@ -32,6 +32,10 @@ public class SystemConfigDTO implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
+    @JSONStringParse
+    @Schema(title = "MCP 个人密钥策略")
+    private im.zhaojun.zfile.module.mcp.McpAccessPolicy mcpAccessPolicy;
+
     @Schema(title = "启用 MCP 服务")
     private Boolean mcpEnabled;
 
@@ -105,6 +109,9 @@ public class SystemConfigDTO implements Serializable {
     @Schema(title = "是否已初始化", example = "true")
     private Boolean installed;
 
+    @Schema(title = "新特性引导起始版本")
+    private String releaseGuideBaseline;
+
     @Schema(title = "自定义视频文件后缀格式")
     private String customVideoSuffix;
 
@@ -127,6 +134,9 @@ public class SystemConfigDTO implements Serializable {
             description = "JSON 字符串：key 为预览器类型，value 为优先级（数字越小优先级越高）",
             example = "{\"video\":0,\"audio\":0,\"image\":0,\"pdf\":0,\"text\":1,\"office\":2,\"three3d\":3,\"kkfileview\":4}")
     private String previewerPriority;
+
+    @Schema(title = "文件图标覆盖规则（JSON）")
+    private String fileIconConfig;
 
     @Schema(title = "直链地址前缀")
     private String directLinkPrefix;
@@ -212,6 +222,9 @@ public class SystemConfigDTO implements Serializable {
 
     @Schema(title = "AES 密钥 (Hex)", example = "3f9c2a7d41b85e06c1d4f8a92b7e6035")
     private String rsaHexKey;
+
+    @Schema(title = "使用独立预览页打开文件", example = "false")
+    private Boolean standalonePreview;
 
     @Schema(title = "默认文件点击习惯", example = "click")
     private FileClickModeEnum fileClickMode;
