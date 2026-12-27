@@ -38,6 +38,8 @@ import org.springframework.http.HttpRange;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -60,6 +62,9 @@ import java.util.function.Function;
 @Service
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 public class SmbServiceImpl extends AbstractProxyTransferService<SmbParam> {
+
+    // smbj 的流会预取下一块，播放器只探测几个字节时改用定长读取。大区间保留流式预取。
+    private static final int DIRECT_READ_LIMIT = 1024 * 1024;
 
     private static final Set<String> AUTH_TYPES =
             Set.of(SmbParam.AUTH_TYPE_PASSWORD, SmbParam.AUTH_TYPE_GUEST, SmbParam.AUTH_TYPE_ANONYMOUS);
@@ -375,14 +380,27 @@ public class SmbServiceImpl extends AbstractProxyTransferService<SmbParam> {
 
         try (File file = openForReadOrNotFound(smbPath)) {
             long fileSize = execute("读取文件信息", smbPath, file::getLength);
-            HttpRange requestRange = RequestUtils.getRequestRange(RequestHolder.getRequest());
+            HttpRange requestRange = downloadRequest(true).range();
             RequestUtils.ByteRangeSegment segment = requestRange == null ? null : RequestUtils.resolveByteRangeSegment(requestRange, fileSize);
+            if (segment != null && segment.length() <= 0) {
+                rangeNotSatisfiable("bytes */" + fileSize);
+                return null;
+            }
 
-            InputStream inputStream = file.getInputStream();
-            if (segment != null) {
-                // smbj 的文件流 skip 只移动读取偏移，不读取被跳过的数据。
-                inputStream.skip(segment.skip());
-                inputStream = BoundedInputStream.builder().setInputStream(inputStream).setMaxCount(segment.length()).get();
+            InputStream inputStream;
+            if (segment != null && segment.length() <= DIRECT_READ_LIMIT) {
+                byte[] bytes = new byte[(int) segment.length()];
+                if (readAt(file, smbPath, segment.skip(), bytes, 0, bytes.length) != bytes.length) {
+                    throw new EOFException("SMB 文件在请求的区间结束前已到达末尾");
+                }
+                inputStream = new ByteArrayInputStream(bytes);
+            } else {
+                inputStream = file.getInputStream();
+                if (segment != null) {
+                    // smbj 的文件流 skip 只移动读取偏移，不读取被跳过的数据。
+                    inputStream.skip(segment.skip());
+                    inputStream = BoundedInputStream.builder().setInputStream(inputStream).setMaxCount(segment.length()).get();
+                }
             }
             RequestHolder.writeFile(inputStream, FileUtils.getName(pathAndName), fileSize, getEffectiveProxyLimitSpeed(), true, param.isProxyLinkForceDownload());
         }
@@ -416,22 +434,7 @@ public class SmbServiceImpl extends AbstractProxyTransferService<SmbParam> {
 
             @Override
             public int read(long position, byte[] buffer, int offset, int length) throws IOException {
-                if (length == 0) {
-                    return 0;
-                }
-                int total = 0;
-                try {
-                    while (total < length) {
-                        int read = file.read(buffer, position + total, offset + total, length - total);
-                        if (read <= 0) {
-                            break;
-                        }
-                        total += read;
-                    }
-                } catch (SMBRuntimeException e) {
-                    throw new IOException("SMB 按区间读取失败: " + smbPath + ", " + e.getMessage(), e);
-                }
-                return total == 0 ? -1 : total;
+                return readAt(file, smbPath, position, buffer, offset, length);
             }
 
             @Override
@@ -444,6 +447,25 @@ public class SmbServiceImpl extends AbstractProxyTransferService<SmbParam> {
             }
 
         };
+    }
+
+    private static int readAt(File file, String smbPath, long position, byte[] buffer, int offset, int length) throws IOException {
+        if (length == 0) {
+            return 0;
+        }
+        int total = 0;
+        try {
+            while (total < length) {
+                int read = file.read(buffer, position + total, offset + total, length - total);
+                if (read <= 0) {
+                    break;
+                }
+                total += read;
+            }
+        } catch (SMBRuntimeException e) {
+            throw new IOException("SMB 按区间读取失败: " + smbPath + ", " + e.getMessage(), e);
+        }
+        return total == 0 ? -1 : total;
     }
 
     private File openForReadOrNotFound(String smbPath) {

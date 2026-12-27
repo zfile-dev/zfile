@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.storage.model.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -42,6 +43,10 @@ public class StorageSource implements Serializable {
     @TableField(value = "`key`")
     @Schema(title = "存储源别名", example = "存储源别名，用于 URL 中展示, 如 http://ip:port/{存储源别名}")
     private String key;
+
+    @TableField(value = "mount_path", updateStrategy = FieldStrategy.ALWAYS)
+    @Schema(title = "前台挂载路径，留空使用原存储源入口", example = "/影视/电影")
+    private String mountPath;
 
 
     @TableField(value = "`remark`")

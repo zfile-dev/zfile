@@ -38,11 +38,11 @@ import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
-import java.net.URI;
 import java.util.*;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -370,6 +370,11 @@ public class UpYunServiceImpl extends AbstractProxyTransferService<UpYunParam> {
     @Override
     public ResponseEntity<Resource> downloadToStream(String pathAndName) throws Exception {
         String fullUrl = remotePath(new StoragePath(pathAndName));
+        DownloadRequest download = downloadRequest(isEffectiveEnableRange(param.isEnableRange(), true));
+        if (download.range() != null) {
+            downloadHttpFile(signedGet(fileUrl(fullUrl)), FileUtils.getName(pathAndName), download, null);
+            return null;
+        }
         Response response = restManager.readFile(fullUrl);
         ResponseBody responseBody = response.body();
         if (responseBody == null) {
@@ -377,7 +382,7 @@ public class UpYunServiceImpl extends AbstractProxyTransferService<UpYunParam> {
         }
         InputStream inputStream = responseBody.byteStream();
         String fileName = FileUtils.getName(pathAndName);
-        Long fileSize = isEffectiveEnableRange(param.isEnableRange(), true)
+        Long fileSize = download.rangeEnabled()
                 ? Convert.toLong(response.header(HttpHeaders.CONTENT_LENGTH, "0"))
                 : null;
         RequestHolder.writeFile(inputStream, fileName, fileSize, getEffectiveProxyLimitSpeed(), false, param.isProxyLinkForceDownload());
@@ -418,6 +423,27 @@ public class UpYunServiceImpl extends AbstractProxyTransferService<UpYunParam> {
         }
     }
 
+    private HttpUrl fileUrl(String fullPath) {
+        return HttpUrl.get(restManager.getApiDomain()).newBuilder()
+                .addPathSegment(param.getBucketName())
+                .addPathSegments(StringUtils.trimStartSlashes(fullPath))
+                .build();
+    }
+
+    private RestClient.RequestHeadersSpec<?> signedGet(HttpUrl url) throws IOException {
+        String date = UpYunUtils.getGMTDate();
+        try {
+            String authorization = UpYunUtils.sign("GET", date, url.encodedPath(), param.getUsername(),
+                    UpYunUtils.md5(param.getPassword()), null);
+            return rangeRestClientHandle.get().getStreamingRestClient().get()
+                    .uri(url.uri())
+                    .header(HttpHeaders.DATE, date)
+                    .header(HttpHeaders.AUTHORIZATION, authorization);
+        } catch (UpException e) {
+            throw new IOException("又拍云请求签名失败", e);
+        }
+    }
+
     /**
      * {@inheritDoc}
      *
@@ -425,25 +451,12 @@ public class UpYunServiceImpl extends AbstractProxyTransferService<UpYunParam> {
      */
     @Override
     public RangeReader openRangeReader(String pathAndName) {
-        String fullPath = remotePath(new StoragePath(pathAndName));
-        HttpUrl url = HttpUrl.get(restManager.getApiDomain() + UpYunUtils.formatPath(param.getBucketName(), fullPath));
-        URI uri = url.uri();
-        String passwordMd5 = UpYunUtils.md5(param.getPassword());
+        HttpUrl url = fileUrl(remotePath(new StoragePath(pathAndName)));
         return new RangeReader() {
 
             @Override
             public int read(long position, byte[] buffer, int offset, int length) throws IOException {
-                String date = UpYunUtils.getGMTDate();
-                String authorization;
-                try {
-                    authorization = UpYunUtils.sign("GET", date, url.encodedPath(), param.getUsername(), passwordMd5, null);
-                } catch (UpException e) {
-                    throw new IOException("又拍云请求签名失败: " + e.getMessage(), e);
-                }
-                return readRange(rangeRestClientHandle.get().getStreamingRestClient().get()
-                        .uri(uri)
-                        .header(HttpHeaders.DATE, date)
-                        .header(HttpHeaders.AUTHORIZATION, authorization), position, buffer, offset, length);
+                return readRange(signedGet(url), position, buffer, offset, length);
             }
 
             @Override

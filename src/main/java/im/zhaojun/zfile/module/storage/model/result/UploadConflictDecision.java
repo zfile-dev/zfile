@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.storage.model.result;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 
@@ -22,6 +23,9 @@ public class UploadConflictDecision {
 
     private boolean renamed;
 
+    @JsonIgnore
+    private boolean overwriting;
+
     /**
      * 构造一个需要写入的决策, 根据最终名是否变化判定是否重命名.
      *
@@ -34,7 +38,7 @@ public class UploadConflictDecision {
      * @return  写入决策
      */
     public static UploadConflictDecision upload(String path, String originalName, String name) {
-        return of(path, originalName, name, false, !originalName.equals(name));
+        return of(path, originalName, name, false, !originalName.equals(name), false);
     }
 
     /**
@@ -47,7 +51,7 @@ public class UploadConflictDecision {
      * @return  跳过决策
      */
     public static UploadConflictDecision skipped(String path, String name) {
-        return of(path, name, name, true, false);
+        return of(path, name, name, true, false, false);
     }
 
 }

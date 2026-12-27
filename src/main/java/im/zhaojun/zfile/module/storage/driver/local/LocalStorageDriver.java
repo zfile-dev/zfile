@@ -172,7 +172,7 @@ public class LocalStorageDriver implements StorageBrowser, StorageContentWriter 
 
     public File downloadFile(StoragePath path) {
         File file = file(path);
-        if (!file.exists()) {
+        if (!file.isFile()) {
             throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
         }
         return file;

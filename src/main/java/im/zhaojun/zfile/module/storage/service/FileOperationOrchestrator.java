@@ -186,15 +186,20 @@ public class FileOperationOrchestrator {
                            InputStream inputStream, Long size) throws Exception {
         storagePermissionService.check(fileService, FileOperatorTypeEnum.UPLOAD);
         try (var scope = StorageAccessScope.open()) {
-            String fullPath = buildFullPath(fileService, pathAndName);
-            checkPath(fileService, fullPath, FileTypeEnum.FILE);
-            checkUpload(fileService, fullPath, FileTypeEnum.FILE);
-            activeContentSecurityService.checkUploadActiveContent(fileService.getStorageId(), FileUtils.getName(pathAndName));
+            String fullPath = checkUploadTarget(fileService, pathAndName);
             InputStream effectiveInputStream = isProxyUploadRequestBodyLimited()
                     ? inputStream : fileService.wrapProxyUploadInputStream(inputStream);
             fileService.uploadFile(pathAndName, effectiveInputStream, size);
             clearOnlyOfficeCache(fullPath, fileService.getStorageId(), false);
         }
+    }
+
+    String checkUploadTarget(AbstractBaseFileService<?> fileService, String pathAndName) {
+        String fullPath = buildFullPath(fileService, pathAndName);
+        checkPath(fileService, fullPath, FileTypeEnum.FILE);
+        checkUpload(fileService, fullPath, FileTypeEnum.FILE);
+        activeContentSecurityService.checkUploadActiveContent(fileService.getStorageId(), FileUtils.getName(pathAndName));
+        return fullPath;
     }
 
     /**
@@ -464,7 +469,7 @@ public class FileOperationOrchestrator {
                     allowed.forEach(name -> failures.put(name, e.getMessage()));
                 } finally {
                     for (String name : allowed) {
-                        clearOnlyOfficeCache(buildFullPath(fileService, source, name), fileService.getStorageId(), folder);
+                        clearOnlyOfficeCache(StringUtils.concat(fileService.getCurrentUserBasePath(), source, name), fileService.getStorageId(), folder);
                     }
                 }
             }
@@ -503,11 +508,13 @@ public class FileOperationOrchestrator {
     }
 
     private String buildFullPath(AbstractBaseFileService<?> fileService, String path, String name) {
-        return checkedFullPath(StringUtils.concat(fileService.getCurrentUserBasePath(), path, name));
+        return buildFullPath(fileService, StringUtils.concat(path, name));
     }
 
     private String buildFullPath(AbstractBaseFileService<?> fileService, String pathAndName) {
-        return checkedFullPath(StringUtils.concat(fileService.getCurrentUserBasePath(), pathAndName));
+        String fullPath = checkedFullPath(StringUtils.concat(fileService.getCurrentUserBasePath(), pathAndName));
+        storageSourceService.checkMountWrite(fileService.getStorageId(), pathAndName);
+        return fullPath;
     }
 
     /**

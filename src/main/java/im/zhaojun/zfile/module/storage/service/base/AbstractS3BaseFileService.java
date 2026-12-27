@@ -6,6 +6,7 @@ import im.zhaojun.zfile.core.util.*;
 import im.zhaojun.zfile.core.util.json.JsonUtil;
 import im.zhaojun.zfile.core.exception.biz.CorsBizException;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.exception.status.NotFoundAccessException;
 import im.zhaojun.zfile.module.storage.annotation.FileOperatorCheck;
 import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
 import im.zhaojun.zfile.module.storage.constant.S3MultipartConstants;
@@ -16,6 +17,7 @@ import im.zhaojun.zfile.module.storage.model.dto.ZFileCORSRule;
 import im.zhaojun.zfile.module.storage.context.StorageContextFlag;
 import im.zhaojun.zfile.module.storage.driver.StoragePath;
 import im.zhaojun.zfile.module.storage.driver.StorageBrowser.Entry;
+import im.zhaojun.zfile.module.storage.driver.s3.BitifulMove;
 import im.zhaojun.zfile.module.storage.driver.s3.S3StorageDriver;
 import im.zhaojun.zfile.module.storage.model.enums.FileTypeEnum;
 import im.zhaojun.zfile.module.storage.model.param.S3BaseParam;
@@ -37,6 +39,7 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
 import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.regions.Region;
@@ -230,6 +233,10 @@ public abstract class AbstractS3BaseFileService<P extends S3BaseParam> extends A
         String visibleSource = StringUtils.concat(path, name);
         StoragePath source = StoragePath.resolve(accessRoot, visibleSource);
         StoragePath target = StoragePath.resolve(accessRoot, StringUtils.concat(targetPath, targetName));
+        return relocate(source, target, visibleSource, operation);
+    }
+
+    protected boolean relocate(StoragePath source, StoragePath target, String visibleSource, String operation) {
         S3StorageDriver driver = driver();
         if (!driver.copy(source, target)) {
             return false;
@@ -360,23 +367,42 @@ public abstract class AbstractS3BaseFileService<P extends S3BaseParam> extends A
         String bucketName = param.getBucketName();
         String trimStartPath = driver().objectKey(new StoragePath(pathAndName));
 
-        boolean enableRange = isEffectiveEnableRange(param.isEnableRange(), true);
-        // 原样透传客户端 Range 请求头, 不用 Integer.MAX_VALUE 占位构造:
-        // 占位会把 Range 上界截断到 2GB, 导致大于 2GB 的对象只能下载/续传前 2GB.
-        String rangeHeader = enableRange ? RequestHolder.getRequest().getHeader(HttpHeaders.RANGE) : null;
-        boolean hasRange = StringUtils.isNotEmpty(rangeHeader);
-
-        ResponseInputStream<GetObjectResponse> responseResponseInputStream = s3ClientNew.getObject(GetObjectRequest.builder()
+        DownloadRequest download = downloadRequest(isEffectiveEnableRange(param.isEnableRange(), true));
+        GetObjectRequest request = GetObjectRequest.builder()
                 .overrideConfiguration(unlimitTimeoutBuilderConsumer)
                 .bucket(bucketName)
                 .key(trimStartPath)
-                .range(hasRange ? rangeHeader : null)
-                .build());
+                .range(download.rangeHeader())
+                .build();
 
-        GetObjectResponse response = responseResponseInputStream.response();
-        Long fileSize = enableRange ? RequestUtils.resolveTotalSizeFromContentRange(response.contentRange(), response.contentLength()) : null;
-        String fileName = FileUtils.getName(pathAndName);
-        RequestHolder.writeFile(responseResponseInputStream, fileName, fileSize, getEffectiveProxyLimitSpeed(), true, param.isProxyLinkForceDownload());
+        try (ResponseInputStream<GetObjectResponse> stream = s3ClientNew.getObject(request)) {
+            GetObjectResponse response = stream.response();
+            long length = response.contentLength() == null ? -1 : response.contentLength();
+            writeRemoteFile(stream, FileUtils.getName(pathAndName), download, response.sdkHttpResponse().statusCode(),
+                    response.contentRange(), length, stream::abort);
+        } catch (NoSuchKeyException e) {
+            throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST, e);
+        } catch (S3Exception e) {
+            if (e.statusCode() != 416 || download.range() == null) {
+                throw e;
+            }
+            var details = e.awsErrorDetails();
+            String contentRange = details == null || details.sdkHttpResponse() == null ? null
+                    : details.sdkHttpResponse().firstMatchingHeader(HttpHeaders.CONTENT_RANGE).orElse(null);
+            // 部分 MinIO 版本的 416 不带对象总长，仅此时补查。补查失败仍保留原始 416。
+            if (StringUtils.isBlank(contentRange)) {
+                try {
+                    Long size = s3ClientNew.headObject(HeadObjectRequest.builder().bucket(bucketName).key(trimStartPath).build())
+                            .contentLength();
+                    if (size != null && size >= 0) {
+                        contentRange = "bytes */" + size;
+                    }
+                } catch (SdkException failure) {
+                    log.debug("S3 越界响应补查对象大小失败，异常类型: {}", failure.getClass().getSimpleName());
+                }
+            }
+            rangeNotSatisfiable(contentRange);
+        }
         return null;
     }
 
@@ -560,7 +586,7 @@ public abstract class AbstractS3BaseFileService<P extends S3BaseParam> extends A
     private static final Pattern IPV4_ENDPOINT = Pattern.compile("^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?\\d{1,3}(?:\\.\\d{1,3}){3}(?::\\d+)?(?:/.*)?$");
 
     /**
-     * 未配置区域时，按接入点域名的第二段推断区域（如 s3.cn-north-1.amazonaws.com 得到 cn-north-1）。
+     * 未配置区域时，缤纷云使用 cn-east-1，其他接入点按域名的第二段推断区域（如 s3.cn-north-1.amazonaws.com 得到 cn-north-1）。
      * IPv4 接入点的第二段是地址数字而不是区域，无点号的主机名也没有可取的段，这两类返回 null。
      *
      * @param   endPoint
@@ -570,6 +596,9 @@ public abstract class AbstractS3BaseFileService<P extends S3BaseParam> extends A
     public static String deriveRegionFromEndpoint(String endPoint) {
         if (StringUtils.isEmpty(endPoint) || IPV4_ENDPOINT.matcher(endPoint).matches()) {
             return null;
+        }
+        if (BitifulMove.matches(endPoint)) {
+            return "cn-east-1";
         }
         String[] parts = endPoint.split("\\.");
         return parts.length > 1 ? parts[1] : null;

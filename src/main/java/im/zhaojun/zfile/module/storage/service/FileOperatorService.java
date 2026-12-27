@@ -172,9 +172,6 @@ public class FileOperatorService {
                     batchMoveOrCopyFileRequest.getSrcPathPassword(),
                     batchMoveOrCopyFileRequest.getTargetPath(),
                     batchMoveOrCopyFileRequest.getTargetPathPassword());
-            if (batchMoveOrCopyFileRequest.getNameList().size() != batchMoveOrCopyFileRequest.getTargetNameList().size()) {
-                throw new BizException(ErrorCode.BIZ_BAD_REQUEST);
-            }
 
             String storageKey = batchMoveOrCopyFileRequest.getStorageKey();
             AbstractBaseFileService<?> fileService = storageSourceResolver.getByStorageKey(storageKey);

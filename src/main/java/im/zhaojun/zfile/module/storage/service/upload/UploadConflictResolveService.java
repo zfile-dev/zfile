@@ -65,7 +65,7 @@ public class UploadConflictResolveService {
                     throw new BizException(ErrorCode.BIZ_FILE_ALREADY_EXIST);
                 }
                 storagePermissionService.check(fileService, FileOperatorTypeEnum.UPLOAD_OVERWRITE);
-                yield UploadConflictDecision.upload(path, name, name);
+                yield UploadConflictDecision.of(path, name, name, false, false, true);
             }
             case SKIP -> UploadConflictDecision.skipped(path, name);
             case FAIL_ON_EXIST -> throw new BizException(ErrorCode.BIZ_FILE_ALREADY_EXIST);

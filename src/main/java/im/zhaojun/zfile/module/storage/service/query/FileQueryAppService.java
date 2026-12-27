@@ -110,17 +110,25 @@ public class FileQueryAppService {
             DirectoryListCache.Result raw = loadRawFileList(resolved, request, directory, local);
             FileContext fileContext = fileListRuleExecutor.execute(resolved, request, raw.items());
 
-            fileContext.setFileItemList(systemEntryFilter.filter(fileContext.getFileItemList()));
+            List<FileItemResult> files = systemEntryFilter.filter(fileContext.getFileItemList());
+            var page = request.getPage();
+            if (page != null && page.fileType() != null) {
+                files = files.stream().filter(file -> file.getType() == page.fileType()).toList();
+            }
+            int total = files.size();
+            if (page != null) {
+                int start = Math.min(page.offset(), total);
+                files = files.subList(start, start + Math.min(total - start, page.limit()));
+            }
 
-            if (resolved.getSceneType() == BrowseSceneTypeEnum.NORMAL && !request.isFoldersOnly()
-                    && request.getUrlNames() == null) {
+            if (resolved.getSceneType() == BrowseSceneTypeEnum.NORMAL && request.getUrlNames() == null
+                    && (!request.isFoldersOnly() || page != null)) {
                 favoriteStatusEnricher.enrich(resolved.getStorageId(),
-                        directory.getAccessRoot(), fileContext.getFileItemList());
+                        directory.getAccessRoot(), files);
             }
 
             Integer userId = resolved.getSceneType() == BrowseSceneTypeEnum.SHARE
                     ? resolved.getOperatorUserId() : ZFileAuthUtil.getCurrentUserId();
-            List<FileItemResult> files = fileContext.getFileItemList();
             // HLS 播放器同步按名称查找分片，不能省略尚未显示的分片地址。
             boolean deferred = local != null && request.isDeferUrls() && fileContext.isFileContentAllowed()
                     && files.size() > LARGE_DIRECTORY_SIZE
@@ -130,7 +138,7 @@ public class FileQueryAppService {
                 var service = resolved.getFileService();
                 if (!rewriteUrls && service instanceof AbstractProxyTransferService<?> proxy && proxy.isProxyDownloadEnabled()) {
                     // 分享附件与 WebDAV 内部转发需要当前读者的原始代理地址。
-                    for (FileItemResult item : fileContext.getFileItemList()) {
+                    for (FileItemResult item : files) {
                         if (item.getType() == FileTypeEnum.FILE) {
                             item.setUrl(proxy.getDownloadUrl(directory.filePath(item)));
                         }
@@ -142,7 +150,7 @@ public class FileQueryAppService {
             } else if (rewriteUrls && !raw.metadataOnly()) {
                 String backendAddress = systemConfigService.getAxiosFromDomainOrSetting();
                 if (local == null) {
-                    fileUrlRedirectHelper.processFileItemUrls(fileContext.getFileItemList(), resolved.getStorageKey(),
+                    fileUrlRedirectHelper.processFileItemUrls(files, resolved.getStorageKey(),
                             resolved.getFileService(), userId, backendAddress, directory);
                 } else if (fileContext.isFileContentAllowed()) {
                     fileUrlRedirectHelper.issueLocalListUrls(toIssue, resolved.getStorageKey(),
@@ -159,6 +167,7 @@ public class FileQueryAppService {
                     .storageKey(resolved.getStorageKey())
                     .path(request.getPath())
                     .files(files)
+                    .total(total)
                     .deferredUrls(deferred)
                     .passwordPattern(fileContext.getPasswordPattern())
                     .operatorUserId(resolved.getOperatorUserId())

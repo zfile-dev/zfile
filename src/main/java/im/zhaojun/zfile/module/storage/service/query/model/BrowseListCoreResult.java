@@ -29,6 +29,9 @@ public class BrowseListCoreResult {
 
     private List<FileItemResult> files;
 
+    /** 经过访问规则和类型筛选后、分页前的可见条目总数。 */
+    private int total;
+
     /**
      * 当前目录密码路径表达式
      */

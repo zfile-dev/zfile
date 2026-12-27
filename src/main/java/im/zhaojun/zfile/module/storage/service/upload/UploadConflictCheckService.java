@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * 批量检查远端文件与同批次文件的上传命名冲突，返回可写性和建议名称。
@@ -47,6 +48,12 @@ public class UploadConflictCheckService {
      */
     public List<UploadConflictCheckResult> checkConflicts(AbstractBaseFileService<?> fileService,
                                                           UploadConflictCheckRequest request) {
+        return checkConflicts(fileService, request, (path, name) -> {});
+    }
+
+    public List<UploadConflictCheckResult> checkConflicts(AbstractBaseFileService<?> fileService,
+                                                          UploadConflictCheckRequest request,
+                                                          BiConsumer<String, String> checkTarget) {
         Map<String, List<UploadConflictCheckRequest.Item>> itemsByPath = new LinkedHashMap<>();
         for (UploadConflictCheckRequest.Item item : request.getItems()) {
             itemsByPath.computeIfAbsent(item.getPath(), ignored -> new ArrayList<>()).add(item);
@@ -63,15 +70,15 @@ public class UploadConflictCheckService {
 
                 List<FileItemResult> fileItems = listExistingFiles(fileService, path);
                 Map<String, FileItemResult> existingItemMap = new HashMap<>();
-                Set<String> existingNames = new HashSet<>();
                 for (FileItemResult fileItem : fileItems) {
                     existingItemMap.put(fileItem.getName(), fileItem);
-                    existingNames.add(fileItem.getName());
                 }
                 Set<String> reservedNames = new HashSet<>();
-                for (UploadConflictCheckRequest.Item item : pathItems) {
-                    results.add(buildConflictCheckResult(path, item, existingItemMap, existingNames, reservedNames));
+                List<UploadConflictCheckResult> directoryResults = new ArrayList<>(pathItems.size());
+                for (var item : pathItems) {
+                    directoryResults.add(buildConflictCheckResult(path, item, existingItemMap, reservedNames, checkTarget));
                 }
+                results.addAll(directoryResults);
             } catch (BizException e) {
                 for (UploadConflictCheckRequest.Item item : pathItems) {
                     UploadConflictCheckResult failed = UploadConflictCheckResult.failed(path, item.getName(), e.getCode(), e.getMessage());
@@ -114,17 +121,25 @@ public class UploadConflictCheckService {
     private UploadConflictCheckResult buildConflictCheckResult(String path,
                                                               UploadConflictCheckRequest.Item item,
                                                               Map<String, FileItemResult> existingItemMap,
-                                                              Set<String> existingNames,
-                                                              Set<String> reservedNames) {
+                                                              Set<String> reservedNames,
+                                                              BiConsumer<String, String> checkTarget) {
+        String suggestedName = null;
         try {
             FileUtils.checkNameSecurity(item.getName());
+            checkTarget.accept(path, item.getName());
+            suggestedName = uploadConflictResolveService.reserveSuggestedName(existingItemMap.keySet(), reservedNames, item.getName());
+            if (!item.getName().equals(suggestedName)) {
+                checkTarget.accept(path, suggestedName);
+            }
         } catch (BizException e) {
-            UploadConflictCheckResult failed = UploadConflictCheckResult.failed(path, item.getName(), ErrorCode.BIZ_FILE_PATH_ILLEGAL);
+            if (suggestedName != null) {
+                reservedNames.remove(suggestedName);
+            }
+            var failed = UploadConflictCheckResult.failed(path, item.getName(), e.getCode(), e.getMessage());
             failed.setId(item.getId());
             return failed;
         }
         FileItemResult existingItem = existingItemMap.get(item.getName());
-        String suggestedName = uploadConflictResolveService.reserveSuggestedName(existingNames, reservedNames, item.getName());
         UploadConflictCheckResult result = new UploadConflictCheckResult();
         result.setId(item.getId());
         result.setPath(path);

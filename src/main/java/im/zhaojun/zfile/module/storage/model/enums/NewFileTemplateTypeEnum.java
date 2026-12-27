@@ -6,7 +6,9 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 
 /**
- * 新建文件模板类型.
+ * 新建文件模板类型。
+ *
+ * <p>替换 Office 模板时须保留枚举指定的文件名，并确认空白 OOXML 文件可在 OnlyOffice 中打开。
  *
  * @author zhaojun
  */

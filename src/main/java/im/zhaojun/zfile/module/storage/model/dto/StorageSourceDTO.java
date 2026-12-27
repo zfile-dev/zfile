@@ -27,6 +27,9 @@ public class StorageSourceDTO implements Serializable {
     @Schema(title = "存储源别名", example = "存储源别名，用于 URL 中展示, 如 http://ip:port/{存储源别名}")
     private String key;
 
+    @Schema(title = "前台挂载路径，留空使用原存储源入口", example = "/影视/电影")
+    private String mountPath;
+
     @Schema(title = "存储源备注", example = "这是一个备注信息, 用于管理员区分不同的存储源, 此字段仅管理员可见")
     private String remark;
 

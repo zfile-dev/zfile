@@ -3,6 +3,8 @@ package im.zhaojun.zfile.module.storage.service.base;
 import cn.hutool.extra.spring.SpringUtil;
 import im.zhaojun.zfile.module.storage.annotation.FileOperatorCheck;
 import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.core.BizException;
 import im.zhaojun.zfile.core.exception.core.SystemException;
 import im.zhaojun.zfile.core.net.rest.config.ProxyConfig;
 import im.zhaojun.zfile.core.net.rest.config.RestClientProfile;
@@ -12,6 +14,7 @@ import im.zhaojun.zfile.core.util.FileUtils;
 import im.zhaojun.zfile.core.util.LogSanitizer;
 import im.zhaojun.zfile.core.util.NumberUtils;
 import im.zhaojun.zfile.core.util.RequestHolder;
+import im.zhaojun.zfile.core.util.RequestUtils;
 import im.zhaojun.zfile.module.storage.util.ProxyDownloadUrlUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.config.service.SystemConfigService;
@@ -29,7 +32,9 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.hc.core5.http.io.EofSensorInputStream;
+import org.apache.commons.io.input.BoundedInputStream;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.ClientHttpResponse;
@@ -48,6 +53,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 代理传输数据(上传/下载) Service
@@ -56,6 +63,8 @@ import java.util.Objects;
  */
 @Slf4j
 public abstract class AbstractProxyTransferService<P extends ProxyTransferParam> extends AbstractBaseFileService<P>{
+
+    private static final Pattern CONTENT_RANGE = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)", Pattern.CASE_INSENSITIVE);
 
     private static final int DOWNLOAD_ERROR_RESPONSE_PREVIEW_BYTES = 4096;
 
@@ -330,6 +339,15 @@ public abstract class AbstractProxyTransferService<P extends ProxyTransferParam>
             return StringUtils.concat(param.getDomain(), StringUtils.encodeAllIgnoreSlashes(pathAndName));
         }
         return getProxyDownloadUrl(pathAndName);
+    }
+
+    @Override
+    public String resolveLinkDownloadUrl(String storageFilePath) {
+        // 站内代理会直接读取文件，可按实际响应判断下载结果，避免额外的远端查询。
+        if (isProxyDownloadEnabled() && StringUtils.isBlank(param.getDomain())) {
+            return getDownloadUrl(storageFilePath);
+        }
+        return super.resolveLinkDownloadUrl(storageFilePath);
     }
 
     /**
@@ -687,6 +705,119 @@ public abstract class AbstractProxyTransferService<P extends ProxyTransferParam>
     }
 
 
+    protected record DownloadRequest(boolean rangeEnabled, HttpRange range) {
+
+        public String rangeHeader() {
+            return range == null ? null : HttpRange.toString(List.of(range));
+        }
+
+    }
+
+    protected static DownloadRequest downloadRequest(boolean enableRange) {
+        if (!enableRange || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) {
+            return new DownloadRequest(enableRange, null);
+        }
+        try {
+            return new DownloadRequest(true, RequestUtils.getRequestRange(attributes.getRequest()));
+        } catch (IllegalArgumentException e) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST, "下载区间格式无效", e);
+        }
+    }
+
+    protected static void rangeNotSatisfiable(String contentRange) {
+        HttpServletResponse response = RequestHolder.getResponse();
+        response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+        if (contentRange != null) {
+            response.setHeader(HttpHeaders.CONTENT_RANGE, contentRange);
+        }
+    }
+
+    protected static long validateRange(HttpRange range, String contentRange, long length) throws IOException {
+        Matcher match = CONTENT_RANGE.matcher(contentRange == null ? "" : contentRange);
+        if (range == null || !match.matches()) {
+            throw new RangeReadUnsupportedException("上游下载响应缺少有效的 Content-Range");
+        }
+        try {
+            long start = Long.parseLong(match.group(1));
+            long end = Long.parseLong(match.group(2));
+            long total = Long.parseLong(match.group(3));
+            if (start != range.getRangeStart(total) || end < start || end > range.getRangeEnd(total)
+                    || (length >= 0 && length != end - start + 1)) {
+                throw new RangeReadUnsupportedException("上游返回的下载区间与请求或响应长度不一致");
+            }
+            return end - start + 1;
+        } catch (NumberFormatException e) {
+            throw new IOException("上游下载响应的 Content-Range 超出有效范围", e);
+        }
+    }
+
+    /** 临时下载地址可能忽略 Range，也可能缩短本次返回的区间，写出前以实际响应为准。 */
+    protected void downloadHttpFile(RestClient.RequestHeadersSpec<?> request, String fileName,
+                                    DownloadRequest download, Long knownSize) {
+        request.header(HttpHeaders.ACCEPT_ENCODING, "identity");
+        if (download.range() != null) {
+            request.header(HttpHeaders.RANGE, download.rangeHeader());
+        }
+        request.exchange((_, response) -> {
+            int status = response.getStatusCode().value();
+            HttpHeaders headers = response.getHeaders();
+            String contentRange = headers.getFirst(HttpHeaders.CONTENT_RANGE);
+            if (status == 416) {
+                abortResponse(response.getBody());
+                rangeNotSatisfiable(contentRange);
+                return null;
+            }
+            if (status != 200 && status != 206) {
+                throw downloadFailure(response);
+            }
+            String encoding = headers.getFirst(HttpHeaders.CONTENT_ENCODING);
+            if (StringUtils.isNotEmpty(encoding)) {
+                RequestHolder.getResponse().setHeader(HttpHeaders.CONTENT_ENCODING, encoding);
+            }
+            long length = headers.getContentLength();
+            if (status == 200 && length < 0 && knownSize != null) {
+                length = knownSize;
+            }
+            InputStream body = response.getBody();
+            writeRemoteFile(body, fileName, download, status, contentRange, length, () -> abortResponse(body));
+            return null;
+        });
+    }
+
+    protected void writeRemoteFile(InputStream source, String fileName, DownloadRequest download, int status,
+                                   String contentRange, long length, Runnable abort) throws IOException {
+        boolean complete = false;
+        try {
+            Long fullSize = null;
+            long limit = -1;
+            if (status == 206) {
+                limit = validateRange(download.range(), contentRange, length);
+                HttpServletResponse response = RequestHolder.getResponse();
+                response.setStatus(HttpServletResponse.SC_PARTIAL_CONTENT);
+                response.setHeader(HttpHeaders.ACCEPT_RANGES, "bytes");
+                response.setHeader(HttpHeaders.CONTENT_RANGE, contentRange);
+                response.setContentLengthLong(limit);
+            } else if (status == 200) {
+                if (download.range() != null && length >= 0 && download.range().getRangeStart(length) >= length) {
+                    rangeNotSatisfiable("bytes */" + length);
+                    return;
+                }
+                // 只有完整响应才交给 writeFile 按客户端区间截取，206 已经从目标偏移开始。
+                fullSize = download.rangeEnabled() && length >= 0 ? length : null;
+            } else {
+                throw new IOException("下载失败，HTTP 状态码: " + status);
+            }
+            // 隔离 writeFile 的 close，未读完时必须在 HTTP 客户端回收连接前中止传输。
+            var body = BoundedInputStream.builder().setInputStream(source).setMaxCount(limit).setPropagateClose(false).get();
+            RequestHolder.writeFile(body, fileName, fullSize, getEffectiveProxyLimitSpeed(), status == 206, param.isProxyLinkForceDownload());
+            complete = length >= 0 && body.getCount() == length;
+        } finally {
+            if (!complete) {
+                abort.run();
+            }
+        }
+    }
+
     /**
      * 将上游下载响应的状态码、响应头和响应体写入当前请求的响应，并按代理下载限速包装输出流.
      *
@@ -708,15 +839,18 @@ public abstract class AbstractProxyTransferService<P extends ProxyTransferParam>
             response.setHeader(key, String.join(",", values));
         });
 
-        OutputStream outputStream = response.getOutputStream();
-        TransferRateLimiter rateLimiter = SpringUtil.getBean(TransferRateLimiter.class);
-        Integer limitSpeedKB = rateLimiter.resolveLimit(this::getEffectiveProxyLimitSpeed);
-        if (limitSpeedKB != null) {
-            outputStream = rateLimiter.limit(outputStream, limitSpeedKB);
-        }
-
-        try (InputStream inputStream = clientResponse.getBody()) {
+        InputStream inputStream = clientResponse.getBody();
+        try {
+            OutputStream outputStream = response.getOutputStream();
+            TransferRateLimiter rateLimiter = SpringUtil.getBean(TransferRateLimiter.class);
+            Integer limitSpeedKB = rateLimiter.resolveLimit(this::getEffectiveProxyLimitSpeed);
+            if (limitSpeedKB != null) {
+                outputStream = rateLimiter.limit(outputStream, limitSpeedKB);
+            }
             StreamUtils.copy(inputStream, outputStream);
+        } catch (IOException | RuntimeException e) {
+            abortResponse(inputStream);
+            throw e;
         }
     }
 

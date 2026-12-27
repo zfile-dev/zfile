@@ -192,6 +192,10 @@ public class ShortLinkService {
 
         LambdaQueryWrapper<ShortLink> queryWrapper = buildUserShortLinkQueryWrapper(request, storageId);
         queryWrapper.eq(ShortLink::getUserId, currentUserId);
+        var scope = im.zhaojun.zfile.module.mcp.McpExecutionContext.permittedStorageIds();
+        if (scope != null) {
+            queryWrapper.in(ShortLink::getStorageId, scope);
+        }
 
         Page<ShortLink> page = shortLinkMapper.selectPage(
                 new Page<ShortLink>(request.getPage(), request.getLimit())

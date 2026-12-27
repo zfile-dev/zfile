@@ -1,5 +1,6 @@
 package im.zhaojun.zfile.module.password.service;
 
+import im.zhaojun.zfile.module.storage.context.AccessRuleTrace;
 import cn.hutool.core.util.ObjectUtil;
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
@@ -117,6 +118,7 @@ public class PasswordConfigService {
         }
 
         PasswordConfig passwordConfig = passwordConfigList.get(matched);
+        AccessRuleTrace.hit("password", passwordConfig.getId(), "REQUIRE_PASSWORD");
         String expression = passwordConfig.getExpression();
         if (StringUtils.isEmpty(inputPassword)) {
             log.debug("密码规则匹配, 但未输入密码；表达式: {}, 请求路径: {}, 存储源 ID: {}",

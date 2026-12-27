@@ -4,7 +4,9 @@ import im.zhaojun.zfile.module.storage.model.enums.FileOperatorTypeEnum;
 import im.zhaojun.zfile.module.storage.annotation.FileOperatorCheck;
 import im.zhaojun.zfile.module.storage.service.query.model.BrowseDirectory;
 import cn.hutool.core.util.ObjUtil;
+import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.biz.InitializeStorageSourceBizException;
+import im.zhaojun.zfile.core.exception.status.NotFoundAccessException;
 import im.zhaojun.zfile.core.util.StrPool;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.user.util.ZFileAuthUtil;
@@ -131,6 +133,19 @@ public abstract class AbstractBaseFileService<P extends IStorageParam> implement
         try (StorageContextFlag.Scope browse = StorageContextFlag.ROOT_BROWSE.enter();
              StorageContextFlag.Scope io = StorageContextFlag.ROOT_IO.enter()) {
             return fileList(folderPath);
+        }
+    }
+
+    /**
+     * 直短链已包含创建者的授权根。外部跳转后无法得知下载结果，先查文件并复用本次查询返回的地址。
+     */
+    public String resolveLinkDownloadUrl(String storageFilePath) {
+        try (var ignored = StorageContextFlag.ROOT_IO.enter()) {
+            FileItemResult item = getFileItem(storageFilePath);
+            if (item == null || item.getType() != FileTypeEnum.FILE) {
+                throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
+            }
+            return item.getUrl();
         }
     }
 

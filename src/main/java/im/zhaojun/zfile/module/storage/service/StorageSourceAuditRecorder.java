@@ -184,6 +184,7 @@ public class StorageSourceAuditRecorder {
         if (isSave || oldStorageSource == null) {
             addPresentFieldChange(changes, "name", dbResult.getName());
             addPresentFieldChange(changes, "key", dbResult.getKey());
+            addPresentFieldChange(changes, "mountPath", dbResult.getMountPath());
             addPresentFieldChange(changes, "remark", dbResult.getRemark());
             addPresentFieldChange(changes, "type", dbResult.getType());
             addPresentFieldChange(changes, "enable", dbResult.getEnable());
@@ -199,6 +200,7 @@ public class StorageSourceAuditRecorder {
 
         AuditValueFormatter.addChange(changes, "name", oldStorageSource.getName(), dbResult.getName());
         AuditValueFormatter.addChange(changes, "key", oldStorageSource.getKey(), dbResult.getKey());
+        AuditValueFormatter.addChange(changes, "mountPath", oldStorageSource.getMountPath(), dbResult.getMountPath());
         AuditValueFormatter.addChange(changes, "remark", oldStorageSource.getRemark(), dbResult.getRemark());
         AuditValueFormatter.addChange(changes, "type", oldStorageSource.getType(), dbResult.getType());
         AuditValueFormatter.addChange(changes, "enable", oldStorageSource.getEnable(), dbResult.getEnable());

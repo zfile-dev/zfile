@@ -15,6 +15,7 @@ import im.zhaojun.zfile.module.password.service.PasswordConfigService;
 import im.zhaojun.zfile.module.readme.model.ResolvedReadme;
 import im.zhaojun.zfile.module.readme.service.ReadmeConfigService;
 import im.zhaojun.zfile.module.storage.constant.ReservedStorageKeywords;
+import im.zhaojun.zfile.module.storage.support.StorageMount;
 import im.zhaojun.zfile.module.storage.context.StorageAccessScope;
 import im.zhaojun.zfile.module.storage.context.StorageSourceContext;
 import im.zhaojun.zfile.module.storage.convert.StorageSourceConvert;
@@ -117,6 +118,14 @@ public class StorageSourceService {
         return zfileCacheManager.findAllEnableOrderByOrderNum(userId, userEnableStorageSourceId -> {
             return storageSourceMapper.findUserEnableList(userEnableStorageSourceId);
         });
+    }
+
+    public void checkMountWrite(Integer storageId, String visiblePath) {
+        StorageSource source = findById(storageId);
+        if (source != null && source.getMountPath() != null) {
+            StorageMount.checkWrite(source.getMountPath(), visiblePath,
+                    StorageAccessScope.mountPaths(storageSourceMapper::findEnabledMountPaths));
+        }
     }
 
     public StorageSource findById(Integer id) {
@@ -232,12 +241,17 @@ public class StorageSourceService {
      *          存储源 ID
      */
     public void enable(Integer storageId) {
-        StorageSource storageSource = requireStorageSource(storageId);
+        StorageSource storageSource = copyForUpdate(storageId);
         Boolean oldEnable = storageSource.getEnable();
         storageSource.setEnable(true);
         storageSourcePersistenceService.updateById(storageSource);
         storageSourceAuditRecorder.recordEnable(storageId, storageSource, oldEnable);
-        initStorageContext(storageId);
+        try {
+            initStorageContext(storageSource, storageSourceConfigService.selectStorageConfigByStorageId(storageId));
+        } catch (RuntimeException e) {
+            recordInitializationFailure(storageId, e);
+            throw e;
+        }
     }
 
     /**
@@ -247,7 +261,7 @@ public class StorageSourceService {
      *          存储源 ID
      */
     public void disable(Integer storageId) {
-        StorageSource storageSource = requireStorageSource(storageId);
+        StorageSource storageSource = copyForUpdate(storageId);
         Boolean oldEnable = storageSource.getEnable();
         storageSource.setEnable(false);
         storageSourcePersistenceService.updateById(storageSource);
@@ -265,19 +279,21 @@ public class StorageSourceService {
      *          是否启用读取 readme.md
      */
     public void changeCompatibilityReadme(Integer storageId, Boolean status) {
-        StorageSource storageSource = requireStorageSource(storageId);
+        StorageSource storageSource = copyForUpdate(storageId);
         Boolean oldStatus = storageSource.getCompatibilityReadme();
         storageSource.setCompatibilityReadme(status);
         storageSourcePersistenceService.updateById(storageSource);
         storageSourceAuditRecorder.recordCompatibilityReadme(storageId, storageSource, oldStatus, status);
     }
 
-    private StorageSource requireStorageSource(Integer storageId) {
+    private StorageSource copyForUpdate(Integer storageId) {
         StorageSource storageSource = findById(storageId);
         if (storageSource == null) {
             throw new BizException(ErrorCode.BIZ_STORAGE_NOT_FOUND);
         }
-        return storageSource;
+        StorageSource copy = new StorageSource();
+        BeanUtils.copyProperties(storageSource, copy);
+        return copy;
     }
 
 
@@ -303,6 +319,7 @@ public class StorageSourceService {
 
         // 根路径空间由存储源页面、固定功能路由和直链共享，别名必须在落库前排除冲突。
         validateStorageKey(saveStorageSourceRequest.getKey());
+        String mountPath = StorageMount.validate(saveStorageSourceRequest.getMountPath());
         validateLocalFilePath(saveStorageSourceRequest);
         validateReauthorizedTokens(saveStorageSourceRequest);
         if (isSave) {
@@ -323,6 +340,10 @@ public class StorageSourceService {
             oldConfigList = storageSourceConfigService.selectStorageConfigByStorageId(saveStorageSourceRequest.getId());
         }
 
+        if (oldStorageSource != null && saveStorageSourceRequest.getMountPath() == null) {
+            mountPath = oldStorageSource.getMountPath();
+        }
+        storageSource.setMountPath(mountPath);
         if (storageSource.getSearchMode() == null) {
             storageSource.setSearchMode(oldStorageSource == null ? SearchModeEnum.SEARCH_ALL_MODE : oldStorageSource.getSearchMode());
         }
@@ -342,29 +363,16 @@ public class StorageSourceService {
 
         // 事务外初始化，网络 I/O 不占用写锁
         StorageSource dbResult = findById(storageId);
+        List<StorageSourceConfig> newConfigList = storageSourceConfigService.selectStorageConfigByStorageId(storageId);
         InitializationInfoBO initializationInfo = null;
-        List<StorageSourceConfig> newConfigList = null;
         if (Boolean.TRUE.equals(dbResult.getEnable())) {
-            newConfigList = storageSourceConfigService.selectStorageConfigByStorageId(storageId);
-            StorageSourceInitDTO storageSourceInitDTO = StorageSourceInitDTO.convert(dbResult, newConfigList);
             try {
-                StorageSourceContext.init(storageSourceInitDTO);
-                log.info("根据参数初始化存储源成功, id: {}, name: {}", storageId, dbResult.getName());
-                initializationInfo = InitializationInfoBO.success();
-                InitializationInfoBO.putInitializationInfo(storageId, initializationInfo);
-            } catch (Exception e) {
-                log.error("存储源初始化失败, id: {}", storageId, e);
-                String errorMsg = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
-                initializationInfo = InitializationInfoBO.fail(errorMsg);
-                InitializationInfoBO.putInitializationInfo(storageId, initializationInfo);
+                initializationInfo = initStorageContext(dbResult, newConfigList);
+            } catch (RuntimeException e) {
+                initializationInfo = recordInitializationFailure(storageId, e);
             }
-        } else {
-            log.info("存储源未启用，跳过初始化, id: {}, name: {}", storageId, dbResult.getName());
         }
 
-        if (newConfigList == null) {
-            newConfigList = storageSourceConfigService.selectStorageConfigByStorageId(storageId);
-        }
         storageSourceAuditRecorder.recordSave(isSave, storageId, oldStorageSource, dbResult,
                 oldConfigList, newConfigList, initializationInfo);
         return new SaveStorageSourceResult(storageId, initializationInfo);
@@ -467,14 +475,20 @@ public class StorageSourceService {
     }
 
 
-    private void initStorageContext(Integer storageId) {
-        StorageSource storageSource = findById(storageId);
-        List<StorageSourceConfig> storageSourceConfigList =
-                storageSourceConfigService.selectStorageConfigByStorageId(storageId);
-        StorageSourceInitDTO storageSourceInitDTO =
-                StorageSourceInitDTO.convert(storageSource, storageSourceConfigList);
-        StorageSourceContext.init(storageSourceInitDTO);
-        log.info("初始化存储源上下文成功, id: {}, name: {}", storageId, storageSource.getName());
+    private InitializationInfoBO initStorageContext(StorageSource storage, List<StorageSourceConfig> configs) {
+        StorageSourceContext.init(StorageSourceInitDTO.convert(storage, configs));
+        InitializationInfoBO info = InitializationInfoBO.success();
+        InitializationInfoBO.putInitializationInfo(storage.getId(), info);
+        log.info("初始化存储源成功, id: {}, name: {}, config size: {}", storage.getId(), storage.getName(), configs.size());
+        return info;
+    }
+
+    private InitializationInfoBO recordInitializationFailure(Integer storageId, RuntimeException e) {
+        log.error("存储源初始化失败, id: {}", storageId, e);
+        String message = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
+        InitializationInfoBO info = InitializationInfoBO.fail(StringUtils.isNotBlank(message) ? message : e.getMessage());
+        InitializationInfoBO.putInitializationInfo(storageId, info);
+        return info;
     }
 
 
@@ -592,17 +606,12 @@ public class StorageSourceService {
         StorageSource dbSaveResult = result.dbSaveResult();
 
         // 事务外初始化，网络 I/O 不占用写锁
-        try {
-            List<StorageSourceConfig> storageSourceConfigList = storageSourceConfigService.selectStorageConfigByStorageId(newStorageId);
-            StorageSourceInitDTO storageSourceInitDTO = StorageSourceInitDTO.convert(dbSaveResult, storageSourceConfigList);
-            StorageSourceContext.init(storageSourceInitDTO);
-            log.info("初始化存储源成功, id: {}, name: {}, config size: {}",
-                    newStorageId, dbSaveResult.getName(), storageSourceConfigList.size());
-            InitializationInfoBO.putInitializationInfo(newStorageId, InitializationInfoBO.success());
-        } catch (Exception e) {
-            log.error("存储源初始化失败, id: {}", newStorageId, e);
-            String errorMsg = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
-            InitializationInfoBO.putInitializationInfo(newStorageId, InitializationInfoBO.fail(errorMsg));
+        if (Boolean.TRUE.equals(dbSaveResult.getEnable())) {
+            try {
+                initStorageContext(dbSaveResult, storageSourceConfigService.selectStorageConfigByStorageId(newStorageId));
+            } catch (RuntimeException e) {
+                recordInitializationFailure(newStorageId, e);
+            }
         }
 
         storageSourceAuditRecorder.recordCopy(fromStorageId, newStorageId, dbSaveResult);

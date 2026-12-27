@@ -9,7 +9,7 @@ import im.zhaojun.zfile.core.util.AjaxJson;
 import im.zhaojun.zfile.module.storage.convert.StorageSourceConvert;
 import im.zhaojun.zfile.module.storage.model.bo.InitializationInfoBO;
 import im.zhaojun.zfile.module.storage.model.bo.RefreshTokenCacheBO;
-import im.zhaojun.zfile.module.storage.model.dto.StorageSourceAllParamDTO;
+import im.zhaojun.zfile.module.storage.service.StorageSourceConfigQueryService;
 import im.zhaojun.zfile.module.storage.model.dto.StorageSourceDTO;
 import im.zhaojun.zfile.module.storage.model.entity.StorageSource;
 import im.zhaojun.zfile.module.storage.model.request.admin.CopyStorageSourceRequest;
@@ -56,6 +56,9 @@ public class StorageSourceController {
     private StorageSourceService storageSourceService;
 
     @Resource
+    private StorageSourceConfigQueryService storageSourceConfigQueryService;
+
+    @Resource
     private StorageSourceConvert storageSourceConvert;
 
     @Resource
@@ -72,6 +75,7 @@ public class StorageSourceController {
 
         List<StorageSourceAdminResult> storageSourceAdminResults = storageSourceConvert.entityToAdminResultList(list);
 
+        var limitsByStorage = storageSourceConfigQueryService.listTransferLimits();
         for (int i = 0; i < storageSourceAdminResults.size(); i++) {
             StorageSource storageSource = list.get(i);
             StorageSourceAdminResult storageSourceAdminResult = storageSourceAdminResults.get(i);
@@ -85,14 +89,15 @@ public class StorageSourceController {
             InitializationInfoBO initInfo = storageSourceService.getInitializationInfo(storageSource);
             storageSourceAdminResult.setInitializationInfo(initInfo);
 
-            storageSourceAdminResult.setProxyDownloadLimitConfigurable(
-                    storageSourceCapabilityService.isProxyDownloadLimitConfigurable(storageId));
-            storageSourceAdminResult.setProxyUploadLimitConfigurable(
-                    storageSourceCapabilityService.isProxyUploadLimitConfigurable(storageId));
+            var support = storageSourceCapabilityService.proxyLimits(storageId);
+            storageSourceAdminResult.setProxyDownloadLimitConfigurable(support.download());
+            storageSourceAdminResult.setProxyUploadLimitConfigurable(support.upload());
 
-            StorageSourceAllParamDTO storageParam = storageSourceService.findDTOById(storageId).getStorageSourceAllParam();
-            storageSourceAdminResult.setStorageProxyLimitSpeed(storageParam.getProxyLimitSpeed());
-            storageSourceAdminResult.setStorageProxyUploadLimitSpeed(storageParam.getProxyUploadLimitSpeed());
+            var limits = limitsByStorage.get(storageId);
+            if (limits != null) {
+                storageSourceAdminResult.setStorageProxyLimitSpeed(limits.download());
+                storageSourceAdminResult.setStorageProxyUploadLimitSpeed(limits.upload());
+            }
         }
 
         return AjaxJson.getSuccessData(storageSourceAdminResults);
@@ -267,14 +272,12 @@ public class StorageSourceController {
      * @return  WebDAV 文件复制能力探测结果
      */
     @ApiOperationSupport(order = 16)
-    @Operation(summary = "探测已保存 WebDAV 文件复制能力", description = "按 storageId 处理编辑态凭据后，使用当前表单参数执行探测")
+    @Operation(summary = "探测已保存 WebDAV 文件复制能力", description = "使用当前表单参数执行探测")
     @PostMapping("/storage/{storageId}/webdav/probe-copy-capability")
     @DemoDisable
     public AjaxJson<WebdavCopyCapabilityResult> probeWebdavCopyCapabilityForEdit(
             @PathVariable Integer storageId, @RequestBody TestStorageConnectionRequest request) {
-        WebdavCopyCapabilityResult result = storageConnectionTestService.probeWebdavCopyCapabilityForEdit(
-                storageId, request.getType(), request.getStorageSourceAllParam());
-        return AjaxJson.getSuccessData(result);
+        return probeWebdavCopyCapability(request);
     }
 
     /**

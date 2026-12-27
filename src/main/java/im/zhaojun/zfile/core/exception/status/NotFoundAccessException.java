@@ -14,4 +14,8 @@ public class NotFoundAccessException extends BizException {
         super(errorCode);
     }
 
+    public NotFoundAccessException(ErrorCode errorCode, Throwable cause) {
+        super(errorCode, cause);
+    }
+
 }

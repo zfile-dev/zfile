@@ -18,7 +18,6 @@ import im.zhaojun.zfile.core.exception.system.UploadFileFailSystemException;
 import im.zhaojun.zfile.core.net.rest.support.RestClientSupport;
 import im.zhaojun.zfile.core.util.FileUtils;
 import im.zhaojun.zfile.core.util.LogSanitizer;
-import im.zhaojun.zfile.core.util.RequestHolder;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.storage.model.bo.StorageSourceMetadata;
 import im.zhaojun.zfile.module.storage.model.enums.FileTypeEnum;
@@ -458,18 +457,9 @@ public abstract class AbstractMicrosoftDriveService<P extends MicrosoftDrivePara
         if (fileItem == null) {
             throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST);
         }
-        Long fileSize = isEffectiveEnableRange(param.isEnableRange(), true) ? fileItem.getSize() : null;
-        String fileName = fileItem.getName();
+        boolean enableRange = isEffectiveEnableRange(param.isEnableRange(), true);
         URI url = RestClientSupport.toUri(fileItem.getUrl());
-
-        // url 转换为 inputStream（使用关闭 Buffering 与日志的 RestClient，避免整包读取）
-        streamingRestClient().get()
-                .uri(url)
-                .exchange((_, response) -> {
-                    InputStream inputStream = response.getBody();
-                    RequestHolder.writeFile(inputStream, fileName, fileSize, getEffectiveProxyLimitSpeed(), false, param.isProxyLinkForceDownload());
-                    return null;
-                });
+        downloadHttpFile(streamingRestClient().get().uri(url), fileItem.getName(), downloadRequest(enableRange), fileItem.getSize());
         return null;
     }
 

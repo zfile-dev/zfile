@@ -17,6 +17,8 @@ public class PatchStorageSourceFields {
 
     private String key;
 
+    private String mountPath;
+
     private String remark;
 
     private Boolean enable;

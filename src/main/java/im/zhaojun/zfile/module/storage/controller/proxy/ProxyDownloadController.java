@@ -50,10 +50,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 @RequiredArgsConstructor
 public class ProxyDownloadController {
 
-    /**
-     * 直链、短链和签名重定向下载已各自记录下载日志，它们内部转发到代理下载时附加该参数，
-     * 代理下载看到该参数即不再重复记录。
-     */
+    /** 直短链和签名重定向由各自的入口决定是否记录日志，代理不再单独记录。 */
     public static final String LOGGED_PARAM = "_logged";
 
     public static final String LOGGED_PARAM_VALUE = "1";

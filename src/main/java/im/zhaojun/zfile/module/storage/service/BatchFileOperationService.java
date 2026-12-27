@@ -2,6 +2,7 @@ package im.zhaojun.zfile.module.storage.service;
 
 import im.zhaojun.zfile.core.exception.ErrorCode;
 import im.zhaojun.zfile.core.exception.core.BizException;
+import im.zhaojun.zfile.core.util.FileUtils;
 import im.zhaojun.zfile.core.util.StringUtils;
 import im.zhaojun.zfile.module.log.model.enums.AuditLogSceneEnum;
 import im.zhaojun.zfile.module.password.model.dto.VerifyResultDTO;
@@ -66,14 +67,20 @@ public class BatchFileOperationService {
         Map<String, Boolean> pathCheckCache = new HashMap<>();
         List<BatchOperatorResult> batchOperatorResults = new ArrayList<>();
 
+        for (var item : deleteItems) {
+            if (item == null || StringUtils.isBlank(item.getName()) || StringUtils.isBlank(item.getPath()) || item.getType() == null) {
+                throw new BizException(ErrorCode.BIZ_BAD_REQUEST);
+            }
+            FileUtils.checkPathSecurity(item.getPath());
+            checkPathSegment(item.getName());
+        }
+
         for (BatchDeleteRequest.DeleteItem deleteItem : deleteItems) {
             String deletePath = deleteItem.getPath();
             String deleteName = deleteItem.getName();
             FileTypeEnum deleteType = deleteItem.getType();
             String parentPathPassword = resolvePassword(deleteItem.getParentPathPassword(), deleteItem.getPassword());
             String sourceFolderPassword = resolvePassword(deleteItem.getSourceFolderPassword(), deleteItem.getPassword());
-
-            checkPathSegment(deleteName);
 
             Boolean pathCheckResult = pathCheckCache.get(deletePath);
 
@@ -161,6 +168,12 @@ public class BatchFileOperationService {
         List<BatchOperatorResult> batchOperatorResults = new ArrayList<>();
 
         List<String> targetNameList = request.getTargetNameList();
+        if (targetNameList == null || request.getNameList() == null || targetNameList.size() != request.getNameList().size()) {
+            throw new BizException(ErrorCode.BIZ_BAD_REQUEST);
+        }
+        FileUtils.checkPathSecurity(request.getPath(), request.getTargetPath());
+        request.getNameList().forEach(this::checkPathSegment);
+        targetNameList.forEach(this::checkPathSegment);
         String srcPath = request.getPath();
         String targetPath = request.getTargetPath();
         Map<String, Boolean> pathCheckCache = new HashMap<>();
@@ -180,8 +193,6 @@ public class BatchFileOperationService {
                 batchOperatorResults.add(BatchOperatorResult.fail(srcPath, srcName, "参数错误"));
                 continue;
             }
-            checkPathSegment(srcName);
-            checkPathSegment(targetName);
 
             String srcFullPath = StringUtils.concat(srcPath, srcName);
             if ("folder".equals(type) && (targetPath.equals(srcFullPath) || targetPath.startsWith(srcFullPath + "/"))) {
@@ -292,11 +303,8 @@ public class BatchFileOperationService {
     }
 
     private void checkPathSegment(String name) {
-        if (StringUtils.isBlank(name)) {
-            return;
-        }
-        if (name.contains("/") || name.contains("\\")) {
-            throw new BizException(ErrorCode.BIZ_FILE_PATH_ILLEGAL);
+        if (StringUtils.isNotBlank(name)) {
+            FileUtils.checkNameSecurity(name);
         }
     }
 

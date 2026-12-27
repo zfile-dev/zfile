@@ -22,6 +22,8 @@ public interface StorageSourceMapper extends BaseMapper<StorageSource> {
      */
     List<StorageSource> findUserEnableList(Integer userId);
 
+    List<String> findEnabledMountPaths();
+
 
     /**
      * 获取所有存储源, 并按照存储源排序值排序

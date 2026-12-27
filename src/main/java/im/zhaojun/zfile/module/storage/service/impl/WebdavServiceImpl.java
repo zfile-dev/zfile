@@ -7,6 +7,8 @@ import cn.hutool.extra.spring.SpringUtil;
 import com.github.sardine.DavResource;
 import com.github.sardine.impl.SardineException;
 import com.github.sardine.impl.io.ContentLengthInputStream;
+import im.zhaojun.zfile.core.exception.ErrorCode;
+import im.zhaojun.zfile.core.exception.status.NotFoundAccessException;
 import im.zhaojun.zfile.core.io.EnsureContentLengthInputStreamResource;
 import im.zhaojun.zfile.core.net.rest.throttle.TransferRateLimiter;
 import im.zhaojun.zfile.core.util.DownloadPresentationResolver;
@@ -36,10 +38,15 @@ import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -195,32 +202,113 @@ public class WebdavServiceImpl extends AbstractProxyTransferService<WebdavParam>
     }
 
 
-    /**
-     * 返回 WebDAV 文件流供下载响应或内部复制消费，不能直接写 Servlet 响应。
-     *
-     * @param   pathAndName
-     *          相对 WebDAV 基路径的文件路径
-     * @return  包含 WebDAV 文件流、长度和下载响应头的响应
-     * @throws  IOException
-     *          WebDAV 文件读取失败
-     */
     @Override
     public ResponseEntity<Resource> downloadToStream(String pathAndName) throws IOException {
-        FileUtils.checkPathSecurity(pathAndName);
+        String url = requestUrl(new StoragePath(pathAndName));
+        try {
+            return downloadFile(url, downloadHeaders(pathAndName));
+        } catch (SardineException e) {
+            if (e.getStatusCode() == HttpStatus.NOT_FOUND.value()) {
+                throw new NotFoundAccessException(ErrorCode.BIZ_FILE_NOT_EXIST, e);
+            }
+            throw e;
+        }
+    }
 
-        ContentLengthInputStream sourceInputStream = (ContentLengthInputStream) sardine.get(requestUrl(new StoragePath(pathAndName)));
-        Long contentLength = sourceInputStream.getLength();
-        InputStream responseInputStream = sourceInputStream;
-
-        TransferRateLimiter rateLimiter = SpringUtil.getBean(TransferRateLimiter.class);
-        Integer effectiveProxyLimitSpeed = rateLimiter.resolveLimit(this::getEffectiveProxyLimitSpeed);
-        if (effectiveProxyLimitSpeed != null) {
-            responseInputStream = rateLimiter.limit(responseInputStream, effectiveProxyLimitSpeed);
+    private ResponseEntity<Resource> downloadFile(String url, HttpHeaders headers) throws IOException {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                && attributes.getRequest().getHeader(HttpHeaders.RANGE) != null) {
+            List<HttpRange> ranges;
+            try {
+                var request = new ServletServerHttpRequest(attributes.getRequest());
+                ranges = HttpRange.resolveRanges(request.getHeaders(), headers);
+            } catch (IllegalArgumentException e) {
+                return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).build();
+            }
+            // 仅将单段请求交给 WebDAV，多段仍由 MVC 组装 multipart 响应。
+            if (ranges.size() == 1) {
+                return downloadRange(url, ranges.getFirst(), headers);
+            }
         }
 
-        Resource body = contentLength != null && contentLength >= 0
-                ? new EnsureContentLengthInputStreamResource(responseInputStream, contentLength)
-                : new InputStreamResource(responseInputStream);
+        ContentLengthInputStream source = (ContentLengthInputStream) sardine.get(url);
+        return downloadResponse(HttpStatus.OK, headers, source, source.getLength());
+    }
+
+    @Override
+    public void consumeDownloadStream(String pathAndName, DownloadStreamConsumer consumer) throws IOException {
+        Objects.requireNonNull(consumer, "consumer must not be null");
+        try (InputStream source = sardine.get(requestUrl(new StoragePath(pathAndName)))) {
+            consumer.accept(limitDownload(source));
+        }
+    }
+
+    private ResponseEntity<Resource> downloadRange(String url, HttpRange range, HttpHeaders headers) throws IOException {
+        CloseableHttpResponse response = sardine.getRange(url, HttpRange.toString(List.of(range)));
+        boolean handedOff = false;
+        try {
+            int status = response.getStatusLine().getStatusCode();
+            Header contentRange = response.getFirstHeader(HttpHeaders.CONTENT_RANGE);
+            if (status == 416) {
+                var result = ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE);
+                if (contentRange != null) {
+                    result.header(HttpHeaders.CONTENT_RANGE, contentRange.getValue());
+                }
+                return result.build();
+            }
+            if (status != 200 && status != 206) {
+                throw new SardineException("WebDAV 下载失败", status, response.getStatusLine().getReasonPhrase());
+            }
+            HttpEntity entity = response.getEntity();
+            if (entity == null) {
+                throw new IOException("WebDAV 下载响应体为空");
+            }
+            long length = entity.getContentLength();
+            if (status == 206) {
+                length = validateRange(range, contentRange == null ? null : contentRange.getValue(), length);
+                headers.set(HttpHeaders.CONTENT_RANGE, contentRange.getValue());
+                headers.set(HttpHeaders.ACCEPT_RANGES, "bytes");
+            } else if (length >= 0 && range.getRangeStart(length) >= length) {
+                return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                        .header(HttpHeaders.CONTENT_RANGE, "bytes */" + length).build();
+            }
+
+            InputStream body = new FilterInputStream(entity.getContent()) {
+
+                @Override
+                public void close() throws IOException {
+                    // 拖动进度条会取消旧请求，直接关闭响应，避免 Apache HttpClient 读完剩余视频。
+                    response.close();
+                }
+
+            };
+            // 上游忽略 Range 时保留 200，由 MVC 在已知全长的流上截取区间。206 不会再次跳过前缀。
+            var result = downloadResponse(HttpStatus.valueOf(status), headers, body, length);
+            handedOff = true;
+            return result;
+        } finally {
+            if (!handedOff) {
+                response.close();
+            }
+        }
+    }
+
+    private ResponseEntity<Resource> downloadResponse(HttpStatus status, HttpHeaders headers, InputStream source, Long length) {
+        InputStream body = limitDownload(source);
+        var response = ResponseEntity.status(status).headers(headers);
+        if (length != null && length >= 0) {
+            return response.contentLength(length).body(new EnsureContentLengthInputStreamResource(body, length));
+        }
+        return response.body(new InputStreamResource(body));
+    }
+
+    private InputStream limitDownload(InputStream source) {
+        TransferRateLimiter rateLimiter = SpringUtil.getBean(TransferRateLimiter.class);
+        Integer limit = rateLimiter.resolveLimit(this::getEffectiveProxyLimitSpeed);
+        return limit == null ? source : rateLimiter.limit(source, limit);
+    }
+
+    private HttpHeaders downloadHeaders(String pathAndName) {
         String fileName = FileUtils.getName(pathAndName);
         DownloadPresentationResolver.DownloadPresentation presentation =
                 activeContentSecurityService.resolveDownloadPresentation(fileName, param.isProxyLinkForceDownload());
@@ -237,13 +325,8 @@ public class WebdavServiceImpl extends AbstractProxyTransferService<WebdavParam>
         if (presentation.noSniff()) {
             headers.set("X-Content-Type-Options", "nosniff");
         }
-        ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.ok()
-                .headers(headers)
-                .contentType(presentation.contentType());
-        if (contentLength != null && contentLength >= 0) {
-            responseBuilder.contentLength(contentLength);
-        }
-        return responseBuilder.body(body);
+        headers.setContentType(presentation.contentType());
+        return headers;
     }
 
     /**

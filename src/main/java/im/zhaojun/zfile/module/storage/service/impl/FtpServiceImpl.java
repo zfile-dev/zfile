@@ -26,6 +26,7 @@ import im.zhaojun.zfile.module.storage.support.encoding.FilenameEncodingDetector
 import im.zhaojun.zfile.module.storage.support.ftp.FtpClientFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FilenameUtils;
+import org.apache.commons.io.input.BoundedInputStream;
 import org.apache.commons.lang3.function.FailableFunction;
 import org.apache.commons.net.ProtocolCommandEvent;
 import org.apache.commons.net.ProtocolCommandListener;
@@ -36,6 +37,7 @@ import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpRange;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
@@ -244,43 +246,59 @@ public class FtpServiceImpl extends AbstractProxyTransferService<FtpParam> imple
 
     @Override
     public ResponseEntity<Resource> downloadToStream(String pathAndName) throws IOException {
-        pathAndName = resolveFtpPath(new StoragePath(pathAndName));
-        Ftp ftp = null;
-        boolean invalidateFtpClient = false;
+        String fullPath = resolveFtpPath(new StoragePath(pathAndName));
+        boolean enableRange = isEffectiveEnableRange(param.isEnableRange(), false);
+        HttpRange range = downloadRequest(enableRange).range();
+        Ftp ftp = getClientFromPool();
+        boolean invalidate = false;
         try {
-            ftp = getClientFromPool();
-            String fileName = FileUtils.getName(pathAndName);
-            Long fileSize = isEffectiveEnableRange(param.isEnableRange(), false)
-                    ? Convert.toLong(ftp.getClient().getSize(pathAndName), 0L)
-                    : null;
+            FTPClient client = ftp.getClient();
+            Long size = enableRange ? Convert.toLong(client.getSize(fullPath), null) : null;
+            long start = range == null || size == null ? 0 : range.getRangeStart(size);
+            if (range != null && size != null && start >= size) {
+                rangeNotSatisfiable("bytes */" + size);
+                return null;
+            }
 
-            InputStream inputStream = ftp.getClient().retrieveFileStream(pathAndName);
-            Exception transferException = null;
-            try {
-                RequestHolder.writeFile(inputStream, fileName, fileSize, getEffectiveProxyLimitSpeed(), false, param.isProxyLinkForceDownload());
-            } catch (Exception e) {
-                transferException = e;
-                throw e;
-            } finally {
-                if (inputStream != null) {
-                    try {
-                        if (!ftp.getClient().completePendingCommand()) {
-                            invalidateFtpClient = true;
-                            log.warn("FTP 下载命令未正常结束, 连接将被移出连接池. path: {}", pathAndName);
-                        }
-                    } catch (IOException e) {
-                        invalidateFtpClient = true;
-                        log.warn("FTP 下载命令收尾失败, 连接将被移出连接池. path: {}", pathAndName, e);
-                        if (transferException != null) {
-                            transferException.addSuppressed(e);
-                        }
+            InputStream source;
+            if (start > 0) {
+                invalidate = true;
+                LastCommandListener lastCommand = new LastCommandListener();
+                client.addProtocolCommandListener(lastCommand);
+                try {
+                    client.setRestartOffset(start);
+                    source = client.retrieveFileStream(fullPath);
+                    if (source == null && "REST".equalsIgnoreCase(lastCommand.command)) {
+                        // 只在服务端拒绝定位时回退，RETR 本身失败不能重试为整文件下载。
+                        client.setRestartOffset(0);
+                        start = 0;
+                        source = client.retrieveFileStream(fullPath);
                     }
+                } finally {
+                    client.removeProtocolCommandListener(lastCommand);
+                }
+            } else {
+                source = client.retrieveFileStream(fullPath);
+            }
+            if (source == null) {
+                throw new BizException(ErrorCode.BIZ_FILE_NOT_EXIST);
+            }
+            invalidate = true;
+            long limit = range != null && size != null ? range.getRangeEnd(size) - start + 1 : -1;
+            var body = BoundedInputStream.builder().setInputStream(source).setMaxCount(limit).get();
+            RequestHolder.writeFile(body, FileUtils.getName(fullPath), size, getEffectiveProxyLimitSpeed(),
+                    start > 0, param.isProxyLinkForceDownload());
+
+            // 提前结束 RETR 后控制连接可能残留多条应答，不能让下次下载复用。
+            if (size == null || body.getCount() == size - start) {
+                try {
+                    invalidate = !client.completePendingCommand();
+                } catch (IOException e) {
+                    log.warn("FTP 下载命令收尾失败，连接将被移出连接池. path: {}", fullPath, e);
                 }
             }
         } finally {
-            if (ftp != null) {
-                releaseTransferClient(ftp, invalidateFtpClient);
-            }
+            releaseTransferClient(ftp, invalidate);
         }
         return null;
     }
