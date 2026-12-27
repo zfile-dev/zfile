@@ -43,6 +43,8 @@ public enum AuditLogActionEnum {
     INVITE_CODE_UPDATE("inviteCodeUpdate", AuditLogTypeEnum.SECURITY, "更新邀请码"),
     INVITE_CODE_DELETE("inviteCodeDelete", AuditLogTypeEnum.SECURITY, "删除邀请码"),
     MCP_CONFIG_UPDATE("mcpConfigUpdate", AuditLogTypeEnum.CONFIG, "更新 MCP 配置"),
+    MCP_TOOL_CALL("mcpToolCall", AuditLogTypeEnum.SECURITY, "MCP 工具调用"),
+    MCP_KEY_UPDATE("mcpKeyUpdate", AuditLogTypeEnum.SECURITY, "更新 MCP 密钥"),
     MCP_KEY_CREATE("mcpKeyCreate", AuditLogTypeEnum.SECURITY, "创建 MCP Key"),
     MCP_KEY_DELETE("mcpKeyDelete", AuditLogTypeEnum.SECURITY, "删除 MCP Key"),
     CONFIG_UPDATE("configUpdate", AuditLogTypeEnum.CONFIG, "更新配置"),

@@ -14,6 +14,8 @@ import tools.jackson.databind.ObjectReader;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.util.List;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -35,6 +37,10 @@ public class McpProtocolHandler {
 
     /** 返回 null 表示已接收通知，传输层必须发送空体 202。 */
     public ObjectNode handle(byte[] body, McpPrincipal principal) {
+        return handle(body, principal, false);
+    }
+
+    public ObjectNode handle(byte[] body, McpPrincipal principal, boolean legacy) {
         JsonNode request;
         try {
             request = READER.readTree(body);
@@ -65,8 +71,8 @@ public class McpProtocolHandler {
             return switch (method) {
                 case "initialize" -> initialize(id, params);
                 case "ping" -> result(id, JsonUtil.createObject());
-                case "tools/list" -> list(id);
-                case "tools/call" -> call(id, params, principal);
+                case "tools/list" -> list(id, principal, legacy);
+                case "tools/call" -> call(id, params, principal, legacy);
                 default -> error(id, -32601, "Method not found");
             };
         } catch (RuntimeException e) {
@@ -87,42 +93,65 @@ public class McpProtocolHandler {
         return result(id, init);
     }
 
-    private ObjectNode list(JsonNode id) {
+    private ObjectNode list(JsonNode id, McpPrincipal principal, boolean legacy) {
         ObjectNode list = JsonUtil.createObject();
         var tools = list.putArray("tools");
-        for (var tool : registry.availableTools(configs.getSystemConfig())) {
+        for (var tool : registry.visibleTools(configs.getSystemConfig(), principal)) {
             ObjectNode item = tools.addObject();
             item.put("name", tool.name()).put("description", tool.description());
             item.set("inputSchema", tool.inputSchema().get());
+            if (!legacy) {
+                item.set("outputSchema", tool.outputSchema());
+            }
             item.putObject("annotations").put("readOnlyHint", tool.annotations().readOnlyHint())
                     .put("destructiveHint", tool.annotations().destructiveHint());
         }
         return result(id, list);
     }
 
-    private ObjectNode call(JsonNode id, JsonNode params, McpPrincipal principal) {
+    private ObjectNode call(JsonNode id, JsonNode params, McpPrincipal principal, boolean legacy) {
         if (!params.path("name").isString() || (params.has("arguments") && !params.get("arguments").isObject())) {
+            registry.recordInvalidCall(principal, "工具名称或参数格式无效");
             return error(id, -32602, "Invalid tool name or arguments");
         }
         var tool = registry.find(params.get("name").stringValue());
         if (tool == null) {
+            registry.recordInvalidCall(principal, "工具不存在");
             return error(id, -32602, "Unknown tool");
         }
         ObjectNode args = params.has("arguments") ? (ObjectNode) params.get("arguments") : JsonUtil.createObject();
+        boolean compact = !legacy && params.path("_meta").path("zfile/structuredOnly").asBoolean(false);
         try {
             McpToolResult executed = registry.call(tool, principal, args);
             JsonNode output = McpOutputSanitizer.sanitize(executed);
-            return toolResult(id, output.isString() ? output.stringValue() : output.toString(), executed.error());
+            ObjectNode data;
+            if (output instanceof ObjectNode object) {
+                data = object;
+            } else {
+                data = JsonUtil.createObject();
+                data.set(output.isArray() ? "items" : "value", output);
+            }
+            if (executed.error() && !data.has("error")) {
+                data.set("error", McpErrors.detail("BATCH_FAILED", "全部条目执行失败", false));
+            }
+            return toolResult(id, data, executed.error(), legacy, compact, executed.imageBase64());
         } catch (InvalidArguments e) {
-            return error(id, -32602, McpOutputSanitizer.errorMessage(e.getMessage()));
+            var response = error(id, -32602, McpOutputSanitizer.errorMessage(e.getMessage()));
+            ((ObjectNode) response.get("error")).set("data", McpErrors.from(e, null));
+            return response;
         } catch (BizException e) {
             if (e.getHttpStatus() >= 500 && e.getCause() != null) {
                 log.warn("MCP 工具 {} 执行失败，{}", tool.name(), diagnosticStack(e));
             }
-            return toolResult(id, McpOutputSanitizer.errorMessage(e.getMessage()), true);
+            String field = switch (McpToolPolicy.id(tool)) {
+                case "visitor_share_read", "visitor_share_files" -> "folderPassword";
+                case "file_move", "file_copy", "file_delete" -> null;
+                default -> "password";
+            };
+            return failure(id, e, field, legacy, compact);
         } catch (RuntimeException e) {
             log.warn("MCP 工具 {} 执行失败，{}", tool.name(), diagnosticStack(e));
-            return toolResult(id, "工具执行失败", true);
+            return failure(id, e, null, legacy, compact);
         }
     }
 
@@ -141,9 +170,24 @@ public class McpProtocolHandler {
         return trace.toString();
     }
 
-    private ObjectNode toolResult(JsonNode id, String text, boolean isError) {
+    private ObjectNode failure(JsonNode id, Exception e, String field, boolean legacy, boolean compact) {
+        var data = JsonUtil.createObject();
+        data.set("error", McpErrors.from(e, field));
+        return toolResult(id, data, true, legacy, compact, null);
+    }
+
+    private ObjectNode toolResult(JsonNode id, ObjectNode data, boolean isError, boolean legacy, boolean compact, String image) {
         ObjectNode value = JsonUtil.createObject().put("isError", isError);
-        value.putArray("content").addObject().put("type", "text").put("text", text);
+        var content = value.putArray("content");
+        if (!legacy) {
+            value.set("structuredContent", data);
+        }
+        if (!compact) {
+            content.addObject().put("type", "text").put("text", data.toString());
+        }
+        if (image != null) {
+            content.addObject().put("type", "image").put("mimeType", data.get("mimeType").stringValue()).put("data", image);
+        }
         return result(id, value);
     }
 
@@ -155,7 +199,14 @@ public class McpProtocolHandler {
 
     private ObjectNode error(JsonNode id, int code, String message) {
         ObjectNode response = envelope(id);
-        response.putObject("error").put("code", code).put("message", message);
+        var error = response.putObject("error").put("code", code).put("message", message);
+        error.set("data", McpErrors.detail(switch (code) {
+            case -32700 -> "PARSE_ERROR";
+            case -32600 -> "INVALID_REQUEST";
+            case -32601 -> "METHOD_NOT_FOUND";
+            case -32602 -> "INVALID_PARAMS";
+            default -> "INTERNAL_ERROR";
+        }, message, false));
         return response;
     }
 
@@ -168,12 +219,30 @@ public class McpProtocolHandler {
     /** 工具处理器在入参不符合其公开 schema 时抛出。 */
     public static class InvalidArguments extends RuntimeException {
 
+        final List<String> parameters;
+
+        final boolean missing;
+
         public InvalidArguments(String message) {
-            super(message);
+            this(message, null);
         }
 
         public InvalidArguments(String message, Throwable cause) {
+            this(message, cause, List.of(), false);
+        }
+
+        public InvalidArguments(String message, Throwable cause, List<String> parameters, boolean missing) {
             super(message, cause);
+            this.parameters = List.copyOf(parameters);
+            this.missing = missing;
+        }
+
+        public static InvalidArguments invalid(String path, String message) {
+            return new InvalidArguments(message, null, List.of(path), false);
+        }
+
+        public static InvalidArguments missing(List<String> paths) {
+            return new InvalidArguments("缺少参数 " + String.join(", ", paths), null, paths, true);
         }
 
     }

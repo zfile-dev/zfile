@@ -40,7 +40,7 @@ public final class McpOutputSanitizer {
     public static JsonNode sanitizeStorage(JsonNode parameters, Collection<StorageSourceParamDef> definitions) {
         Set<String> keys = new HashSet<>();
         for (var field : definitions) {
-            if (field.getType() == StorageParamTypeEnum.PASSWORD) {
+            if (isStorageCredential(field)) {
                 keys.add(field.getKey());
             }
         }
@@ -79,8 +79,12 @@ public final class McpOutputSanitizer {
 
     public static void rejectMaskedInput(String key, JsonNode value, String path, boolean passwordParameter) {
         if (value.isString() && MASK.equals(value.stringValue()) && (passwordParameter || sensitive(key))) {
-            throw new McpProtocolHandler.InvalidArguments("参数 " + path + " 不能使用脱敏占位符，保留原值请省略该字段");
+            throw McpProtocolHandler.InvalidArguments.invalid(path, "参数 " + path + " 不能使用脱敏占位符，保留原值请省略该字段");
         }
+    }
+
+    public static boolean isStorageCredential(StorageSourceParamDef field) {
+        return field.getType() == StorageParamTypeEnum.PASSWORD || sensitive(field.getKey()) || "appKey".equals(field.getKey());
     }
 
     private static boolean sensitive(String key) {
@@ -89,7 +93,7 @@ public final class McpOutputSanitizer {
     }
 
     public static String errorMessage(String message) {
-        return LogSanitizer.sanitize(message == null ? "工具执行失败" : message);
+        return LogSanitizer.sanitizeUrlQuery(message == null ? "工具执行失败" : message);
     }
 
 }

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * 声明式 MCP 工具入参契约，同时驱动 {@code tools/list} 的 JSON Schema 生成与调用期递归校验。
@@ -26,9 +27,13 @@ public final class McpInput {
 
     private final Set<String> nullableFields = new LinkedHashSet<>();
 
+    private final Map<String, Integer> arrayLimits = new LinkedHashMap<>();
+
     private String title;
 
     private boolean requireNonEmpty;
+
+    private Consumer<ObjectNode> branchValidator;
 
     private McpInput() {
     }
@@ -43,6 +48,17 @@ public final class McpInput {
 
     public McpInput title(String title) {
         this.title = title;
+        return this;
+    }
+
+    /** 通用结构校验后，按实际分支校验输入。 */
+    public McpInput validateBranch(Consumer<ObjectNode> validator) {
+        branchValidator = validator;
+        return this;
+    }
+
+    public McpInput itemLimit(String field, int max) {
+        arrayLimits.put(field, max);
         return this;
     }
 
@@ -134,7 +150,11 @@ public final class McpInput {
     }
 
     public McpInput stringArray(String name, String description) {
-        return addField(name, FieldSpec.stringArray(description));
+        return addField(name, FieldSpec.stringArray(description, null));
+    }
+
+    public McpInput choiceArray(String name, String description, Collection<String> choices) {
+        return addField(name, FieldSpec.stringArray(description, List.copyOf(choices)));
     }
 
     public McpInput integerArray(String name, String description) {
@@ -164,11 +184,17 @@ public final class McpInput {
             root.put("title", title);
         }
         root.put("type", "object");
+        if (fields.isEmpty()) {
+            return root.put("additionalProperties", false);
+        }
         ObjectNode properties = root.putObject("properties");
         for (var entry : fields.entrySet()) {
             ObjectNode propertySchema = entry.getValue().toSchema();
             if (nullableFields.contains(entry.getKey())) {
                 propertySchema = nullableSchema(propertySchema);
+            }
+            if (arrayLimits.containsKey(entry.getKey())) {
+                propertySchema.put("minItems", 1).put("maxItems", arrayLimits.get(entry.getKey()));
             }
             properties.set(entry.getKey(), propertySchema);
         }
@@ -186,16 +212,12 @@ public final class McpInput {
     }
 
     private static ObjectNode nullableSchema(ObjectNode schema) {
-        String description = schema.has("description") ? schema.get("description").stringValue() : null;
-        schema.remove("description");
-        ObjectNode wrapped = JsonUtil.createObject();
-        ArrayNode anyOf = wrapped.putArray("anyOf");
-        anyOf.add(schema);
-        anyOf.add(JsonUtil.createObject().put("type", "null"));
-        if (description != null && !description.isBlank()) {
-            wrapped.put("description", description);
+        String type = schema.get("type").stringValue();
+        schema.putArray("type").add(type).add("null");
+        if (schema.get("enum") instanceof ArrayNode values) {
+            values.addNull();
         }
-        return wrapped;
+        return schema;
     }
 
     public void validate(ObjectNode arguments) {
@@ -209,37 +231,44 @@ public final class McpInput {
         if (requireNonEmpty && arguments.isEmpty()) {
             throw new InvalidArguments((rootPath.isEmpty() ? "参数" : rootPath) + " 至少包含一个更新字段");
         }
-        for (String required : requiredFields) {
-            if (!arguments.has(required)) {
-                throw new InvalidArguments("缺少参数 " + joinPath(rootPath, required));
-            }
+        var missing = requiredFields.stream().filter(name -> !arguments.has(name))
+                .map(name -> joinPath(rootPath, name)).toList();
+        if (!missing.isEmpty()) {
+            throw InvalidArguments.missing(missing);
         }
         for (var entry : arguments.properties()) {
             String name = entry.getKey();
             String path = joinPath(rootPath, name);
             FieldSpec spec = fields.get(name);
             if (spec == null) {
-                throw new InvalidArguments("未知参数 " + path);
+                throw InvalidArguments.invalid(path, "未知参数 " + path);
             }
             JsonNode value = entry.getValue();
             if (value.isNull()) {
                 if (!nullableFields.contains(name)) {
-                    throw new InvalidArguments("参数 " + path + " 不能为 null");
+                    throw InvalidArguments.invalid(path, "参数 " + path + " 不能为 null");
                 }
                 continue;
             }
             McpOutputSanitizer.rejectMaskedInput(name, value, path, false);
+            Integer max = arrayLimits.get(name);
+            if (max != null && (value.isEmpty() || value.size() > max)) {
+                throw InvalidArguments.invalid(path, path + " 需要 1 至 " + max + " 项");
+            }
             spec.validate(value, path);
+        }
+        if (branchValidator != null) {
+            branchValidator.accept(arguments);
         }
     }
 
     public static int requireInt(ObjectNode args, String name) {
         if (!args.has(name) || args.get(name).isNull()) {
-            throw new InvalidArguments("缺少参数 " + name);
+            throw InvalidArguments.missing(List.of(name));
         }
         JsonNode node = args.get(name);
         if (!node.isIntegralNumber() || !node.canConvertToInt()) {
-            throw new InvalidArguments("参数 " + name + " 必须是整数");
+            throw InvalidArguments.invalid(name, "参数 " + name + " 必须是整数");
         }
         return node.intValue();
     }
@@ -253,11 +282,11 @@ public final class McpInput {
 
     public static String requireString(ObjectNode args, String name) {
         if (!args.has(name) || args.get(name).isNull()) {
-            throw new InvalidArguments("缺少参数 " + name);
+            throw InvalidArguments.missing(List.of(name));
         }
         JsonNode node = args.get(name);
         if (!node.isString() || node.stringValue().isBlank()) {
-            throw new InvalidArguments("参数 " + name + " 不能为空白");
+            throw InvalidArguments.invalid(name, "参数 " + name + " 不能为空白");
         }
         return node.stringValue();
     }
@@ -268,17 +297,17 @@ public final class McpInput {
         }
         JsonNode node = args.get(name);
         if (!node.isString()) {
-            throw new InvalidArguments("参数 " + name + " 必须是字符串");
+            throw InvalidArguments.invalid(name, "参数 " + name + " 必须是字符串");
         }
         return node.stringValue();
     }
 
     public static ObjectNode requireObject(ObjectNode args, String name) {
         if (!args.has(name) || args.get(name).isNull()) {
-            throw new InvalidArguments("缺少参数 " + name);
+            throw InvalidArguments.missing(List.of(name));
         }
         if (!(args.get(name) instanceof ObjectNode object)) {
-            throw new InvalidArguments("参数 " + name + " 必须是对象");
+            throw InvalidArguments.invalid(name, "参数 " + name + " 必须是对象");
         }
         return object;
     }
@@ -288,7 +317,7 @@ public final class McpInput {
             return null;
         }
         if (!(args.get(name) instanceof ObjectNode object)) {
-            throw new InvalidArguments("参数 " + name + " 必须是对象");
+            throw InvalidArguments.invalid(name, "参数 " + name + " 必须是对象");
         }
         return object;
     }
@@ -297,7 +326,7 @@ public final class McpInput {
         Set<String> allowedSet = Set.of(allowed);
         for (String name : args.propertyNames()) {
             if (!allowedSet.contains(name)) {
-                throw new InvalidArguments("当前模式下不允许传入参数 " + name);
+                throw InvalidArguments.invalid(name, "当前模式下不允许传入参数 " + name);
             }
         }
     }
@@ -386,8 +415,8 @@ public final class McpInput {
             return new FieldSpec(Kind.MAP_OF_STRINGS, description, false, false, null, null, null, null, null, null, null);
         }
 
-        static FieldSpec stringArray(String description) {
-            return new FieldSpec(Kind.STRING_ARRAY, description, false, false, null, null, null, null, null, null, null);
+        static FieldSpec stringArray(String description, List<String> choices) {
+            return new FieldSpec(Kind.STRING_ARRAY, description, false, false, null, null, null, null, choices, null, null);
         }
 
         static FieldSpec integerArray(String description) {
@@ -454,7 +483,11 @@ public final class McpInput {
                 }
                 case STRING_ARRAY -> {
                     ObjectNode schema = JsonUtil.createObject().put("type", "array");
-                    schema.putObject("items").put("type", "string");
+                    var items = schema.putObject("items").put("type", "string");
+                    if (choices != null) {
+                        schema.put("minItems", 1);
+                        items.set("enum", JsonUtil.toJsonNode(choices));
+                    }
                     yield schema;
                 }
                 case INTEGER_ARRAY -> {
@@ -486,106 +519,112 @@ public final class McpInput {
             switch (kind) {
                 case STRING -> {
                     if (!value.isString()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 string");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 string");
                     }
                     if (nonBlank && value.stringValue().isBlank()) {
-                        throw new InvalidArguments("参数 " + path + " 不能为空白");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 不能为空白");
                     }
                 }
                 case INTEGER -> {
                     if (!value.isIntegralNumber() || !value.canConvertToInt()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 integer");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 integer");
                     }
                     validateIntRange(value.longValue(), path);
                 }
                 case LONG -> {
                     if (!value.isIntegralNumber() || !value.canConvertToLong()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 integer");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 integer");
                     }
                     validateIntRange(value.longValue(), path);
                 }
                 case NUMBER -> {
                     if (!value.isNumber()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 number");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 number");
                     }
                     double num = value.doubleValue();
                     if ((minNumber != null && num < minNumber) || (maxNumber != null && num > maxNumber)) {
-                        throw new InvalidArguments("参数 " + path + " 超出允许范围");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 超出允许范围");
                     }
                 }
                 case BOOLEAN -> {
                     if (!value.isBoolean()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 boolean");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 boolean");
                     }
                 }
                 case CHOICE -> {
                     if (!value.isString()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 string");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 string");
                     }
                     if (!licensed && !choices.contains(value.stringValue())) {
-                        throw new InvalidArguments("参数 " + path + " 取值无效，允许值：" + String.join(", ", choices));
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 取值无效，允许值：" + String.join(", ", choices));
                     }
                 }
                 case OBJECT -> {
                     if (!(value instanceof ObjectNode object)) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 object");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 object");
                     }
                     nested.validate(object, path);
                 }
                 case OPEN_OBJECT, ANY_OF_OBJECT -> {
                     if (!value.isObject()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 object");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 object");
                     }
                 }
                 case MAP_OF_STRINGS -> {
                     if (!(value instanceof ObjectNode object)) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 object");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 object");
                     }
                     for (var entry : object.properties()) {
                         if (!entry.getValue().isString()) {
-                            throw new InvalidArguments("参数 " + path + "." + entry.getKey() + " 类型无效，期望 string");
+                            throw InvalidArguments.invalid(path, "参数 " + path + "." + entry.getKey() + " 类型无效，期望 string");
                         }
                     }
                 }
                 case STRING_ARRAY -> {
                     if (!value.isArray()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 array");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 array");
+                    }
+                    if (choices != null && value.isEmpty()) {
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 不能为空数组");
                     }
                     for (int i = 0; i < value.size(); i++) {
                         if (!value.get(i).isString()) {
-                            throw new InvalidArguments("参数 " + path + "[" + i + "] 类型无效，期望 string");
+                            throw InvalidArguments.invalid(path + "[" + i + "]", "参数 " + path + "[" + i + "] 类型无效，期望 string");
+                        }
+                        if (choices != null && !choices.contains(value.get(i).stringValue())) {
+                            throw InvalidArguments.invalid(path + "[" + i + "]", "参数 " + path + "[" + i + "] 必须取自 " + choices);
                         }
                     }
                 }
                 case INTEGER_ARRAY -> {
                     if (!value.isArray()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 array");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 array");
                     }
                     for (int i = 0; i < value.size(); i++) {
                         JsonNode item = value.get(i);
                         if (!item.isIntegralNumber() || !item.canConvertToInt()) {
-                            throw new InvalidArguments("参数 " + path + "[" + i + "] 类型无效，期望 integer");
+                            throw InvalidArguments.invalid(path + "[" + i + "]", "参数 " + path + "[" + i + "] 类型无效，期望 integer");
                         }
                     }
                 }
                 case OBJECT_ARRAY -> {
                     if (!value.isArray()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 array");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 array");
                     }
                     for (int i = 0; i < value.size(); i++) {
                         if (!(value.get(i) instanceof ObjectNode item)) {
-                            throw new InvalidArguments("参数 " + path + "[" + i + "] 类型无效，期望 object");
+                            throw InvalidArguments.invalid(path + "[" + i + "]", "参数 " + path + "[" + i + "] 类型无效，期望 object");
                         }
                         nested.validate(item, path + "[" + i + "]");
                     }
                 }
                 case ANY_OF_OBJECT_ARRAY -> {
                     if (!value.isArray()) {
-                        throw new InvalidArguments("参数 " + path + " 类型无效，期望 array");
+                        throw InvalidArguments.invalid(path, "参数 " + path + " 类型无效，期望 array");
                     }
                     for (int i = 0; i < value.size(); i++) {
                         if (!value.get(i).isObject()) {
-                            throw new InvalidArguments("参数 " + path + "[" + i + "] 类型无效，期望 object");
+                            throw InvalidArguments.invalid(path + "[" + i + "]", "参数 " + path + "[" + i + "] 类型无效，期望 object");
                         }
                     }
                 }
@@ -594,10 +633,10 @@ public final class McpInput {
 
         private void validateIntRange(long value, String path) {
             if (minInt != null && value < minInt) {
-                throw new InvalidArguments("参数 " + path + " 不能小于 " + minInt);
+                throw InvalidArguments.invalid(path, "参数 " + path + " 不能小于 " + minInt);
             }
             if (maxInt != null && value > maxInt) {
-                throw new InvalidArguments("参数 " + path + " 不能大于 " + maxInt);
+                throw InvalidArguments.invalid(path, "参数 " + path + " 不能大于 " + maxInt);
             }
         }
 
